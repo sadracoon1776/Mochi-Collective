@@ -289,7 +289,7 @@ internal sealed class MochiForm : Form
                 var localTime = DateTimeOffset.Parse(
                     createdUtc,
                     CultureInfo.InvariantCulture,
-                    DateTimeStyles.RoundtripKind).ToLocalTime();
+                    DateTimeStyles.None).ToLocalTime();
 
                 rows.Add($"{localTime:yyyy-MM-dd HH:mm:ss}  [{sender}]  {body}");
             }
