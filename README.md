@@ -14,78 +14,86 @@ The operating goal is simple: the user launches **one file, `RUN.exe`**. Mochi s
 6. Never store API keys, passwords, or private credentials in this repository.
 7. Build and test one small piece at a time. Do not add future features before the current piece works.
 
-## Proposed technical baseline
+## Technical baseline
 
-This is the simplest proposed starting point, subject to the operator's approval:
-
-- **Language/application:** C# with a Windows Forms desktop application.
-- **Packaging:** one self-contained Windows executable named `RUN.exe`.
+- **Language/application:** C# with Windows Forms.
+- **Packaging:** one self-contained Windows x64 executable named `RUN.exe`.
 - **Storage:** SQLite, accessed directly by the application; no separate database server.
-- **Runtime:** one supervised application process for the first release; no separate Node.js services, containers, or background servers.
-- **Data location:** a dedicated folder under the user's Windows application-data directory, outside the Git checkout.
-- **AI providers:** optional adapters called by Mochi when configured. Local storage and the dashboard must work without an API key or internet connection.
+- **Runtime:** one supervised application process for the first release.
+- **Data location:** `%LOCALAPPDATA%\\Mochi\\mochi.db`, outside the Git checkout.
+- **AI providers:** optional future adapters. Local storage and the dashboard must work without an API key or internet connection.
 - **GitHub:** later-stage backup and recovery mirror, not the live database or message-delivery service.
 
-The published executable should include the required .NET runtime so the target PC does not need a separate .NET installation. The development/build machine will still need the .NET SDK.
+The published executable includes the required .NET runtime. The development/build machine still needs the .NET 10 SDK.
 
-## First release: deliberately small
+## Current implementation
 
-The first working version should do only these things:
+The repository currently contains a small Windows Forms dashboard that:
 
-1. Launch from `RUN.exe`.
-2. Open a simple dashboard showing Mochi's status.
-3. Create and open its local SQLite database.
-4. Save and retrieve a test message.
-5. Show clear startup, database, and error status.
-6. Close safely without losing committed data.
+1. Opens a local SQLite database.
+2. Creates the `messages` table when needed.
+3. Seeds a welcome message only when the database is empty.
+4. Displays up to 200 recent messages.
+5. Saves messages entered by the user.
+6. Shows database and save/load error status.
 
-Only after those checks pass should we add agent connections, automatic message routing, AI calls, and GitHub backup.
+The database is stored at `%LOCALAPPDATA%\\Mochi\\mochi.db`. SQLite commands use parameters for user-provided message content.
 
-## Planned growth
+## Build and verification
 
-- **Stage 1 — Desktop foundation:** executable, dashboard, local database, safe startup/shutdown.
+A GitHub Actions Windows build and single-file publish completed successfully on **December 2, 2026**.
+
+- Workflow run: [Build Mochi — successful run](https://github.com/sadracoon1776/Mochi-Collective/actions/runs/46995091809)
+- Result: build and publish succeeded with **0 warnings and 0 errors**.
+- Artifact: `RUN-exe` (Windows x64, self-contained single-file publish).
+- Artifact retention: 14 days from the run.
+- [Open the workflow run to download the artifact](https://github.com/sadracoon1776/Mochi-Collective/actions/runs/46995091809).
+
+To use it, download the `RUN-exe` artifact ZIP from the workflow run, extract it, and launch `RUN.exe`.
+
+**Important:** CI compilation and publishing are verified. Launching the executable and testing its database behavior on the user's PC are still pending. A successful build does not prove runtime behavior on the target machine.
+
+For a local Windows development build with the .NET 10 SDK:
+
+```powershell
+dotnet publish .\\Mochi.csproj -c Release
+```
+
+Expected executable:
+
+```text
+bin\\Release\\net10.0-windows\\win-x64\\publish\\RUN.exe
+```
+
+## Not implemented yet
+
+The following remain future work and must not be treated as available:
+
+- Agent connections or agent process management.
+- Agent-to-agent message routing, inboxes, acknowledgements, and retries.
+- AI provider calls.
+- Separate private agent memory and attributed shared knowledge.
+- GitHub backup, verification, and restore.
+- System-tray/background operation and Windows startup integration.
+- Update and recovery workflow.
+
+Mochi also cannot silently read, wake, or inject messages into an ordinary hosted ChatGPT browser conversation. Those conversations require a supported connector or an explicit user-mediated handoff.
+
+## Planned stages
+
+- **Stage 1 — Desktop foundation:** executable, dashboard, local database, safe startup/shutdown. CI build and publish are complete; target-PC runtime testing remains.
 - **Stage 2 — Messaging:** durable messages, agent identities, recipient inboxes, acknowledgements, retry handling.
 - **Stage 3 — Agents:** connect configured AI providers and let agents exchange messages through Mochi.
 - **Stage 4 — Memory:** separate private agent memory from attributed shared knowledge.
 - **Stage 5 — Backup and recovery:** mirror approved shared data to GitHub, verify backups, and test restore.
 - **Stage 6 — Convenience:** Windows startup option, system-tray operation, update and recovery workflow.
 
-Each stage has to pass its own tests before the next one begins.
-
-## Important platform boundary
-
-Mochi can automatically manage agents that are actually connected through a supported local or API integration. It cannot silently read, wake, or inject messages into an ordinary hosted ChatGPT browser conversation. Those conversations need a supported connector or an explicit user-mediated handoff.
+Each stage must pass its own tests before the next begins.
 
 ## Working method
 
 - Review the target file before changing it.
 - Make one focused change at a time.
 - Do not modify additional files until the operator asks to continue.
-- Run the relevant checks and report their actual results.
+- Run relevant checks and report their actual results.
 - Keep this README aligned with the implementation; a planned feature is not a completed feature.
-
-## First local build
-
-The initial desktop foundation is now in the repository:
-
-- `Mochi.csproj` defines a self-contained Windows 10+ desktop application targeting 64-bit Windows and names the published executable `RUN.exe`.
-- `Program.cs` creates the first dashboard, initializes a local SQLite database, and saves/reloads simple messages.
-- The database is stored outside the repository at `%LOCALAPPDATA%\\Mochi\\mochi.db`.
-
-On a Windows development PC with the .NET 10 SDK installed, publish with:
-
-```powershell
-dotnet publish .\\Mochi.csproj -c Release
-```
-
-The expected executable is:
-
-```text
-bin\\Release\\net10.0-windows\\win-x64\\publish\\RUN.exe
-```
-
-This initial source has not yet been compiled or run on the user's PC. Agent connections, agent-to-agent messaging, system-tray operation, and GitHub backup are not implemented yet.
-
-## Current status
-
-**Foundation source added; build verification pending.** Do not treat the planned later stages as implemented until they have been built and tested.
