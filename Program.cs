@@ -98,7 +98,7 @@ internal sealed class MochiForm : Form
         {
             Dock = DockStyle.Fill,
             ColumnCount = 1,
-            RowCount = 4,
+            RowCount = 5,
             Padding = new Padding(20),
             BackColor = BackColor
         };
@@ -107,6 +107,7 @@ internal sealed class MochiForm : Form
         layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 38));
         layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
         layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 54));
+        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 24));
 
         var heading = new Label
         {
@@ -140,8 +141,6 @@ internal sealed class MochiForm : Form
         layout.Controls.Add(_messagesList, 0, 2);
         layout.Controls.Add(inputPanel, 0, 3);
 
-        Controls.Add(layout);
-
         var footer = new Label
         {
             Dock = DockStyle.Bottom,
@@ -151,9 +150,9 @@ internal sealed class MochiForm : Form
             Font = new Font("Segoe UI", 8.5F),
             Text = "Local foundation only · Agent connections and GitHub backups are not enabled yet"
         };
-        layout.Controls.Add(footer, 0, 3);
-        layout.SetRow(footer, 3);
-        layout.SetRow(inputPanel, 3);
+        layout.Controls.Add(footer, 0, 4);
+
+        Controls.Add(layout);
     }
 
     private void InitializeDatabase()
@@ -172,15 +171,19 @@ internal sealed class MochiForm : Form
                     body        TEXT NOT NULL CHECK (length(trim(body)) > 0),
                     created_utc TEXT NOT NULL
                 );
+                """;
+            command.ExecuteNonQuery();
 
+            using var seedCommand = connection.CreateCommand();
+            seedCommand.CommandText = """
                 INSERT INTO messages (sender, body, created_utc)
                 SELECT 'MOCHI', 'Local memory initialized.', $createdUtc
                 WHERE NOT EXISTS (SELECT 1 FROM messages);
                 """;
-            command.Parameters.AddWithValue(
+            seedCommand.Parameters.AddWithValue(
                 "$createdUtc",
                 DateTimeOffset.UtcNow.ToString("O", CultureInfo.InvariantCulture));
-            command.ExecuteNonQuery();
+            seedCommand.ExecuteNonQuery();
 
             _databaseReady = true;
             _statusLabel.Text = "ONLINE  ·  Local database ready";
