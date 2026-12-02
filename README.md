@@ -64,6 +64,28 @@ Mochi can automatically manage agents that are actually connected through a supp
 - Run the relevant checks and report their actual results.
 - Keep this README aligned with the implementation; a planned feature is not a completed feature.
 
+## First local build
+
+The initial desktop foundation is now in the repository:
+
+- `Mochi.csproj` defines a self-contained Windows 10+ desktop application targeting 64-bit Windows and names the published executable `RUN.exe`.
+- `Program.cs` creates the first dashboard, initializes a local SQLite database, and saves/reloads simple messages.
+- The database is stored outside the repository at `%LOCALAPPDATA%\\Mochi\\mochi.db`.
+
+On a Windows development PC with the .NET 10 SDK installed, publish with:
+
+```powershell
+dotnet publish .\\Mochi.csproj -c Release
+```
+
+The expected executable is:
+
+```text
+bin\\Release\\net10.0-windows\\win-x64\\publish\\RUN.exe
+```
+
+This initial source has not yet been compiled or run on the user's PC. Agent connections, agent-to-agent messaging, system-tray operation, and GitHub backup are not implemented yet.
+
 ## Current status
 
-**Clean start.** The repository currently contains only this README. No executable, source code, database, or live agent connection has been created yet.
+**Foundation source added; build verification pending.** Do not treat the planned later stages as implemented until they have been built and tested.
