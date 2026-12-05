@@ -29,6 +29,7 @@ internal sealed class MochiForm : Form
     private readonly ComboBox _providerInput;
     private readonly Button _sendButton;
     private bool _databaseReady;
+    private (long GoalId, List<string> Tasks)? _pendingPlan;
     private bool _sending;
 
     public MochiForm()
@@ -304,6 +305,88 @@ internal sealed class MochiForm : Form
         return goals;
     }
 
+
+    private bool SaveApprovedPlan(long goalId, List<string> titles)
+    {
+        using var connection = OpenDatabase();
+        using var transaction = connection.BeginTransaction();
+        using (var check = connection.CreateCommand())
+        {
+            check.Transaction = transaction;
+            check.CommandText = "SELECT status FROM goals WHERE id = $id;";
+            check.Parameters.AddWithValue("$id", goalId);
+            if (check.ExecuteScalar() as string != "active") return false;
+        }
+        foreach (string title in titles)
+        {
+            using var command = connection.CreateCommand();
+            command.Transaction = transaction;
+            command.CommandText = "INSERT INTO tasks (goal_id, title, status, created_utc) VALUES ($goalId, $title, 'pending', $now);";
+            command.Parameters.AddWithValue("$goalId", goalId);
+            command.Parameters.AddWithValue("$title", title);
+            command.Parameters.AddWithValue("$now", UtcNow());
+            command.ExecuteNonQuery();
+        }
+        transaction.Commit();
+        return true;
+    }
+
+    private string FormatPendingPlan()
+    {
+        if (_pendingPlan is not { } plan) return "There is no plan awaiting approval.";
+        return "Proposed plan for goal #" + plan.GoalId + ":\n"
+            + string.Join("\n", plan.Tasks.Select((task, index) => (index + 1) + ". " + task))
+            + "\nNothing has been saved yet. Type /approve-plan to save these tasks or /reject-plan to discard them.";
+    }
+
+    private async Task CreateGoalPlanAsync(long goalId)
+    {
+        bool openAi = _providerInput.SelectedItem?.ToString() == "OpenAI";
+        string model = _modelInput.Text.Trim();
+        string apiKey = _apiKeyInput.Text.Trim();
+        if (model.Length == 0) throw new InvalidOperationException("Enter a model name first.");
+        if (openAi && apiKey.Length == 0) throw new InvalidOperationException("Enter your OpenAI API key first.");
+
+        string? goalTitle;
+        using (var connection = OpenDatabase())
+        using (var command = connection.CreateCommand())
+        {
+            command.CommandText = "SELECT title FROM goals WHERE id = $id AND status = 'active';";
+            command.Parameters.AddWithValue("$id", goalId);
+            goalTitle = command.ExecuteScalar() as string;
+        }
+        if (goalTitle is null) throw new InvalidOperationException("Active goal #" + goalId + " was not found.");
+
+        var requestHistory = new List<(string Role, string Content)>
+        {
+            ("user", "Break this goal into 3 to 8 small, concrete, ordered tasks. Return ONLY valid JSON in exactly this shape: {\"tasks\":[\"task one\",\"task two\"]}. No markdown, no extra keys, no commentary. Goal: " + goalTitle)
+        };
+        string response = openAi
+            ? await AskOpenAiAsync(model, apiKey, requestHistory)
+            : await AskOllamaAsync(model, requestHistory);
+
+        using var document = JsonDocument.Parse(response);
+        if (!document.RootElement.TryGetProperty("tasks", out var tasksElement)
+            || tasksElement.ValueKind != JsonValueKind.Array)
+            throw new InvalidOperationException("The AI did not return the required JSON task list. Try /plan again.");
+
+        var tasks = new List<string>();
+        foreach (var item in tasksElement.EnumerateArray())
+        {
+            if (item.ValueKind != JsonValueKind.String) throw new InvalidOperationException("The plan contains a non-text task.");
+            string title = item.GetString()?.Trim() ?? "";
+            if (title.Length == 0 || title.Length > 200) throw new InvalidOperationException("Each task must contain 1 to 200 characters.");
+            if (tasks.Any(existing => string.Equals(existing, title, StringComparison.OrdinalIgnoreCase)))
+                throw new InvalidOperationException("The plan contains duplicate tasks.");
+            tasks.Add(title);
+            if (tasks.Count > 8) throw new InvalidOperationException("The plan is too long. Maximum is 8 tasks.");
+        }
+        if (tasks.Count < 3) throw new InvalidOperationException("The plan must contain at least 3 tasks.");
+        _pendingPlan = (goalId, tasks);
+        SaveMessage("MOCHI", FormatPendingPlan());
+        RefreshMessages();
+    }
+
     private bool SaveTask(long goalId, string title)
     {
         using var connection = OpenDatabase();
@@ -377,6 +460,26 @@ internal sealed class MochiForm : Form
     {
         string? reply = null;
 
+
+        if (prompt.Equals("/approve-plan", StringComparison.OrdinalIgnoreCase))
+        {
+            if (_pendingPlan is not { } plan) reply = "There is no plan awaiting approval.";
+            else if (SaveApprovedPlan(plan.GoalId, plan.Tasks))
+            {
+                reply = "Approved and saved " + plan.Tasks.Count + " tasks to goal #" + plan.GoalId + ". Use /tasks " + plan.GoalId + " to review them.";
+                _pendingPlan = null;
+            }
+            else reply = "Goal #" + plan.GoalId + " is no longer active. The proposed plan was not saved.";
+        }
+        else if (prompt.Equals("/reject-plan", StringComparison.OrdinalIgnoreCase))
+        {
+            reply = _pendingPlan is null ? "There is no plan awaiting rejection." : "Proposed plan discarded. No tasks were saved.";
+            _pendingPlan = null;
+        }
+        else if (prompt.Equals("/show-plan", StringComparison.OrdinalIgnoreCase))
+        {
+            reply = FormatPendingPlan();
+        }
         if (prompt.StartsWith("/remember ", StringComparison.OrdinalIgnoreCase))
         {
             string memory = prompt[10..].Trim();
@@ -524,6 +627,47 @@ internal sealed class MochiForm : Form
     {
         string prompt = _messageInput.Text.Trim();
         if (!_databaseReady || _sending || prompt.Length == 0) return;
+
+
+        if (prompt.StartsWith("/plan ", StringComparison.OrdinalIgnoreCase))
+        {
+            if (!long.TryParse(prompt[6..].Trim(), NumberStyles.None, CultureInfo.InvariantCulture, out long planGoalId) || planGoalId <= 0)
+            {
+                SaveMessage("YOU", prompt);
+                SaveMessage("MOCHI", "Usage: /plan <active goal ID>");
+                RefreshMessages();
+                _messageInput.Clear();
+                return;
+            }
+            _sending = true;
+            _sendButton.Enabled = false;
+            _messageInput.Enabled = false;
+            _statusLabel.Text = "PLANNING · Asking the selected AI to break down your goal";
+            _statusLabel.ForeColor = Color.Khaki;
+            try
+            {
+                SaveMessage("YOU", prompt);
+                await CreateGoalPlanAsync(planGoalId);
+                _statusLabel.Text = "PLAN READY · Review it and approve or reject";
+                _statusLabel.ForeColor = Color.LightGreen;
+            }
+            catch (Exception ex)
+            {
+                SaveMessage("SYSTEM", "Plan generation failed: " + ex.Message);
+                RefreshMessages();
+                _statusLabel.Text = "PLAN ERROR · No tasks were saved";
+                _statusLabel.ForeColor = Color.Salmon;
+            }
+            finally
+            {
+                _sending = false;
+                _sendButton.Enabled = _databaseReady;
+                _messageInput.Enabled = true;
+                _messageInput.Clear();
+                _messageInput.Focus();
+            }
+            return;
+        }
 
         try
         {
