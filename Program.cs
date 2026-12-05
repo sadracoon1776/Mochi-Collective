@@ -215,9 +215,22 @@ internal sealed class MochiForm : Form
                     max_runtime_seconds INTEGER NOT NULL DEFAULT 60 CHECK (max_runtime_seconds BETWEEN 1 AND 300),
                     updated_utc TEXT NOT NULL
                 );
+                CREATE TABLE IF NOT EXISTS execution_runs (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    task_id INTEGER NOT NULL REFERENCES tasks(id),
+                    status TEXT NOT NULL DEFAULT 'PENDING_APPROVAL'
+                        CHECK (status IN ('PENDING_APPROVAL', 'APPROVED', 'RUNNING', 'COMPLETED', 'FAILED', 'STOPPED')),
+                    requested_utc TEXT NOT NULL,
+                    updated_utc TEXT NOT NULL,
+                    started_utc TEXT,
+                    finished_utc TEXT,
+                    outcome TEXT
+                );
+                CREATE UNIQUE INDEX IF NOT EXISTS ux_execution_runs_one_active_per_task
+                    ON execution_runs(task_id)
+                    WHERE status IN ('PENDING_APPROVAL', 'APPROVED', 'RUNNING');
                 """;
             command.ExecuteNonQuery();
-
             using (var executionSeed = connection.CreateCommand())
             {
                 executionSeed.CommandText = """
@@ -334,6 +347,103 @@ internal sealed class MochiForm : Form
         return (reader.GetInt32(0) == 1, reader.GetInt32(1), reader.GetInt32(2));
     }
 
+    private (bool Created, long RunId, string Message) RequestExecution(long taskId)
+    {
+        using var connection = OpenDatabase();
+        using var transaction = connection.BeginTransaction();
+
+        string? taskStatus;
+        string? goalStatus;
+        using (var check = connection.CreateCommand())
+        {
+            check.Transaction = transaction;
+            check.CommandText = """
+                SELECT tasks.status, goals.status
+                FROM tasks
+                INNER JOIN goals ON goals.id = tasks.goal_id
+                WHERE tasks.id = $taskId;
+                """;
+            check.Parameters.AddWithValue("$taskId", taskId);
+            using var reader = check.ExecuteReader();
+            if (!reader.Read())
+                return (false, 0, $"Task #{taskId} was not found.");
+            taskStatus = reader.GetString(0);
+            goalStatus = reader.GetString(1);
+        }
+
+        if (taskStatus != "pending" || goalStatus != "active")
+            return (false, 0, "Only pending tasks belonging to active goals can be requested.");
+
+        using (var existing = connection.CreateCommand())
+        {
+            existing.Transaction = transaction;
+            existing.CommandText = """
+                SELECT id FROM execution_runs
+                WHERE task_id = $taskId
+                  AND status IN ('PENDING_APPROVAL', 'APPROVED', 'RUNNING')
+                LIMIT 1;
+                """;
+            existing.Parameters.AddWithValue("$taskId", taskId);
+            if (existing.ExecuteScalar() is not null)
+                return (false, 0, $"Task #{taskId} already has an open execution request.");
+        }
+
+        long runId;
+        string now = UtcNow();
+        using (var insert = connection.CreateCommand())
+        {
+            insert.Transaction = transaction;
+            insert.CommandText = """
+                INSERT INTO execution_runs (task_id, status, requested_utc, updated_utc)
+                VALUES ($taskId, 'PENDING_APPROVAL', $now, $now);
+                SELECT last_insert_rowid();
+                """;
+            insert.Parameters.AddWithValue("$taskId", taskId);
+            insert.Parameters.AddWithValue("$now", now);
+            runId = (long)insert.ExecuteScalar()!;
+        }
+
+        using (var log = connection.CreateCommand())
+        {
+            log.Transaction = transaction;
+            log.CommandText = """
+                INSERT INTO activity_log (event, details, created_utc)
+                VALUES ('EXECUTION_REQUESTED', $details, $now);
+                """;
+            log.Parameters.AddWithValue("$details", $"Execution request #{runId} created for task #{taskId}; awaiting approval.");
+            log.Parameters.AddWithValue("$now", now);
+            log.ExecuteNonQuery();
+        }
+
+        transaction.Commit();
+        return (true, runId, $"Execution request #{runId} recorded for task #{taskId}. It is PENDING APPROVAL; no task actions were started.");
+    }
+
+    private List<string> LoadExecutionHistory(int limit)
+    {
+        var entries = new List<string>();
+        using var connection = OpenDatabase();
+        using var command = connection.CreateCommand();
+        command.CommandText = """
+            SELECT execution_runs.id, execution_runs.task_id, tasks.title,
+                   execution_runs.status, execution_runs.requested_utc,
+                   execution_runs.updated_utc, execution_runs.outcome
+            FROM execution_runs
+            INNER JOIN tasks ON tasks.id = execution_runs.task_id
+            ORDER BY execution_runs.id DESC
+            LIMIT $limit;
+            """;
+        command.Parameters.AddWithValue("$limit", limit);
+        using var reader = command.ExecuteReader();
+        while (reader.Read())
+        {
+            var requested = DateTimeOffset.Parse(reader.GetString(4), CultureInfo.InvariantCulture, DateTimeStyles.None).ToLocalTime();
+            string outcome = reader.IsDBNull(6) ? "No outcome recorded." : reader.GetString(6);
+            entries.Add($"Run #{reader.GetInt64(0)} · Task #{reader.GetInt64(1)} · {reader.GetString(3)} · {requested:yyyy-MM-dd HH:mm:ss} · {reader.GetString(2)} · {outcome}");
+        }
+        return entries;
+    }
+
     private void StopExecution()
     {
         using var connection = OpenDatabase();
@@ -437,8 +547,7 @@ internal sealed class MochiForm : Form
 
 
     private bool SaveApprovedPlan(long goalId, List<string> titles)
-    {
-        using var connection = OpenDatabase();
+    {        using var connection = OpenDatabase();
         using var transaction = connection.BeginTransaction();
         using (var check = connection.CreateCommand())
         {
@@ -657,8 +766,7 @@ internal sealed class MochiForm : Form
             reply = _pendingPlan is null ? "There is no plan awaiting rejection." : "Proposed plan discarded. No tasks were saved.";
             _pendingPlan = null;
         }
-        else if (prompt.Equals("/show-plan", StringComparison.OrdinalIgnoreCase))
-        {
+        else if (prompt.Equals("/show-plan", StringComparison.OrdinalIgnoreCase))        {
             reply = FormatPendingPlan();
         }
         if (prompt.Equals("/execution-status", StringComparison.OrdinalIgnoreCase))
@@ -679,6 +787,30 @@ internal sealed class MochiForm : Form
         {
             reply = "Execution cannot be enabled: the safe task executor is not implemented. "
                 + "The policy remains disabled by default.";
+        }
+        else if (prompt.StartsWith("/execution-request ", StringComparison.OrdinalIgnoreCase))
+        {
+            string rawId = prompt["/execution-request ".Length..].Trim();
+            if (!long.TryParse(rawId, NumberStyles.None, CultureInfo.InvariantCulture, out long taskId) || taskId <= 0)
+                reply = "Usage: /execution-request <pending task ID>";
+            else
+                reply = RequestExecution(taskId).Message;
+        }
+        else if (prompt.Equals("/execution-history", StringComparison.OrdinalIgnoreCase)
+            || prompt.StartsWith("/execution-history ", StringComparison.OrdinalIgnoreCase))
+        {
+            int limit = 20;
+            if (prompt.Length > 18
+                && (!int.TryParse(prompt[18..].Trim(), NumberStyles.None, CultureInfo.InvariantCulture, out limit)
+                    || limit < 1 || limit > 50))
+                reply = "Usage: /execution-history or /execution-history 1-50";
+            else
+            {
+                var runs = LoadExecutionHistory(limit);
+                reply = runs.Count == 0
+                    ? "No execution requests recorded. Use /execution-request <pending task ID> to create one."
+                    : "Execution history (newest first):\n" + string.Join("\n", runs);
+            }
         }
         else if (prompt.StartsWith("/remember ", StringComparison.OrdinalIgnoreCase))
         {
@@ -898,159 +1030,3 @@ internal sealed class MochiForm : Form
         {
             SaveMessage("YOU", prompt);
             SaveMessage("SYSTEM", $"Local command failed: {ex.Message}");
-            RefreshMessages();
-            _statusLabel.Text = "LOCAL COMMAND ERROR · Check database status";
-            _statusLabel.ForeColor = Color.Salmon;
-            return;
-        }
-
-        bool openAi = _providerInput.SelectedItem?.ToString() == "OpenAI";
-        string model = _modelInput.Text.Trim();
-        string apiKey = _apiKeyInput.Text.Trim();
-
-        if (model.Length == 0)
-        {
-            MessageBox.Show(this, "Enter a model name first.", "Mochi", MessageBoxButtons.OK, MessageBoxIcon.Information);
-            return;
-        }
-        if (openAi && apiKey.Length == 0)
-        {
-            MessageBox.Show(this, "Paste your OpenAI API key into the masked key field. It is not saved to disk.", "API key required", MessageBoxButtons.OK, MessageBoxIcon.Information);
-            return;
-        }
-
-        _sending = true;
-        _sendButton.Enabled = false;
-        _messageInput.Enabled = false;
-        _statusLabel.Text = $"THINKING · {(_providerInput.SelectedItem)} / {model}";
-        _statusLabel.ForeColor = Color.Khaki;
-
-        try
-        {
-            SaveMessage("YOU", prompt);
-            _messageInput.Clear();
-            RefreshMessages();
-
-            var history = LoadConversation();
-            string answer = openAi
-                ? await AskOpenAiAsync(model, apiKey, history)
-                : await AskOllamaAsync(model, history);
-
-            if (string.IsNullOrWhiteSpace(answer))
-                throw new InvalidOperationException("The selected AI provider returned an empty response.");
-
-            SaveMessage("MOCHI", answer.Trim());
-            RefreshMessages();
-            _statusLabel.Text = $"ONLINE · Reply received from {(_providerInput.SelectedItem)}";
-            _statusLabel.ForeColor = Color.LightGreen;
-        }
-        catch (Exception ex)
-        {
-            string safeError = ex.Message;
-            SaveMessage("SYSTEM", $"AI request failed: {safeError}");
-            RefreshMessages();
-            _statusLabel.Text = "PROVIDER ERROR · Check settings and provider availability";
-            _statusLabel.ForeColor = Color.Salmon;
-        }
-        finally
-        {
-            _sending = false;
-            _sendButton.Enabled = _databaseReady;
-            _messageInput.Enabled = true;
-            _messageInput.Focus();
-        }
-    }
-
-    private async Task<string> AskOpenAiAsync(
-        string model, string apiKey, List<(string Role, string Content)> history)
-    {
-        using var request = new HttpRequestMessage(HttpMethod.Post, "https://api.openai.com/v1/chat/completions");
-        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", apiKey);
-        request.Content = JsonContent.Create(new
-        {
-            model,
-            messages = new object[]
-            {
-                new { role = "system", content = BuildSystemPrompt() }
-            }.Concat(history.Select(m => (object)new { role = m.Role, content = m.Content })).ToArray()
-        });
-
-        using var response = await Http.SendAsync(request);
-        string body = await response.Content.ReadAsStringAsync();
-        if (!response.IsSuccessStatusCode)
-            throw new InvalidOperationException($"OpenAI returned HTTP {(int)response.StatusCode}: {ExtractProviderError(body)}");
-
-        using var document = JsonDocument.Parse(body);
-        return document.RootElement.GetProperty("choices")[0]
-            .GetProperty("message").GetProperty("content").GetString() ?? "";
-    }
-
-    private async Task<string> AskOllamaAsync(
-        string model, List<(string Role, string Content)> history)
-    {
-        using var request = new HttpRequestMessage(HttpMethod.Post, "http://localhost:11434/api/chat");
-        request.Content = JsonContent.Create(new
-        {
-            model,
-            stream = false,
-            messages = new object[]
-            {
-                new { role = "system", content = BuildSystemPrompt() }
-            }.Concat(history.Select(m => (object)new { role = m.Role, content = m.Content })).ToArray()
-        });
-
-        using var response = await Http.SendAsync(request);
-        string body = await response.Content.ReadAsStringAsync();
-        if (!response.IsSuccessStatusCode)
-            throw new InvalidOperationException($"Ollama returned HTTP {(int)response.StatusCode}: {ExtractProviderError(body)}");
-
-        using var document = JsonDocument.Parse(body);
-        return document.RootElement.GetProperty("message").GetProperty("content").GetString() ?? "";
-    }
-
-    private static string ExtractProviderError(string body)
-    {
-        try
-        {
-            using var document = JsonDocument.Parse(body);
-            if (document.RootElement.TryGetProperty("error", out var error))
-                return error.ValueKind == JsonValueKind.String ? error.GetString() ?? body : error.ToString();
-        }
-        catch (JsonException) { }
-        return body.Length > 500 ? body[..500] : body;
-    }
-
-    private void RefreshMessages()
-    {
-        if (!_databaseReady) return;
-        try
-        {
-            var rows = new List<string>();
-            using var connection = OpenDatabase();
-            using var command = connection.CreateCommand();
-            command.CommandText = """
-                SELECT sender, body, created_utc FROM messages
-                ORDER BY id DESC LIMIT 200;
-                """;
-            using var reader = command.ExecuteReader();
-            while (reader.Read())
-            {
-                string sender = reader.GetString(0);
-                string body = reader.GetString(1);
-                var time = DateTimeOffset.Parse(reader.GetString(2), CultureInfo.InvariantCulture, DateTimeStyles.None).ToLocalTime();
-                rows.Add($"{time:yyyy-MM-dd HH:mm:ss}  [{sender}]  {body}");
-            }
-            rows.Reverse();
-            _messagesList.BeginUpdate();
-            _messagesList.Items.Clear();
-            _messagesList.Items.AddRange(rows.Cast<object>().ToArray());
-            _messagesList.EndUpdate();
-            if (_messagesList.Items.Count > 0) _messagesList.TopIndex = _messagesList.Items.Count - 1;
-        }
-        catch (Exception ex)
-        {
-            _statusLabel.Text = $"MEMORY ERROR · {ex.Message}";
-            _statusLabel.ForeColor = Color.Salmon;
-        }
-    }
-}
