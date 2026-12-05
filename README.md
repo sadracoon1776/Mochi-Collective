@@ -28,26 +28,32 @@ The published executable includes the required .NET runtime. The development/bui
 
 ## Current implementation
 
-The repository currently contains a small Windows Forms dashboard that:
+The repository currently contains a Windows Forms chat application that:
 
-1. Opens a local SQLite database.
-2. Creates the `messages` table when needed.
-3. Seeds a welcome message only when the database is empty.
-4. Displays up to 200 recent messages.
-5. Saves messages entered by the user.
-6. Shows database and save/load error status.
+1. Opens a local SQLite database and preserves conversations between launches.
+2. Saves user, assistant, and provider-error messages.
+3. Displays up to 200 recent messages.
+4. Sends the recent conversation context to the selected AI provider.
+5. Supports OpenAI chat completions over HTTPS.
+6. Supports a local Ollama server at `http://localhost:11434`.
+7. Keeps the OpenAI key in a masked input for the current session only; it is not written to the database or repository.
+8. Shows provider and database status, and records failed provider requests locally.
+
+Select OpenAI and enter an API key to use the cloud provider, or select Ollama and make sure Ollama is running with the chosen model already available. API usage is billed separately by OpenAI; it is not included in a ChatGPT subscription.
 
 The database is stored at `%LOCALAPPDATA%\\Mochi\\mochi.db`. SQLite commands use parameters for user-provided message content.
 
 ## Build and verification
 
-A GitHub Actions Windows build and single-file publish completed successfully on **December 2, 2026**.
+A GitHub Actions Windows build and single-file publish for the AI-connected version completed successfully on **December 5, 2026**.
 
-- Workflow run: [Build Mochi — successful run](https://github.com/sadracoon1776/Mochi-Collective/actions/runs/46995091809)
-- Result: build and publish succeeded with **0 warnings and 0 errors**.
-- Artifact: `RUN-exe` (Windows x64, self-contained single-file publish).
-- Artifact retention: 14 days from the run.
-- [Open the workflow run to download the artifact](https://github.com/sadracoon1776/Mochi-Collective/actions/runs/46995091809).
+- Workflow run: [Build Mochi — successful run](https://github.com/sadracoon1776/Mochi-Collective/actions/runs/47465038384)
+- Result: restore, build, publish, and artifact upload completed successfully.
+- Artifact: `RUN-exe` (Windows x64, self-contained single-file publish; approximately 47.4 MB).
+- Artifact retention: until December 19, 2026.
+- [Open the workflow run to download the artifact](https://github.com/sadracoon1776/Mochi-Collective/actions/runs/47465038384).
+
+**Important:** CI compilation and publishing are verified. Launching the executable and testing OpenAI/Ollama connectivity on the user's PC are still pending.
 
 To use it, download the `RUN-exe` artifact ZIP from the workflow run, extract it, and launch `RUN.exe`.
 
