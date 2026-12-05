@@ -322,16 +322,29 @@ internal sealed class MochiForm : Form
     private void SaveGoal(string title)
     {
         using var connection = OpenDatabase();
-        using var command = connection.CreateCommand();
-        command.CommandText = """
-            INSERT INTO goals (title, status, created_utc, updated_utc)
-            VALUES ($title, 'active', $now, $now);
-            SELECT last_insert_rowid();
-            """;
-        command.Parameters.AddWithValue("$title", title);
-        command.Parameters.AddWithValue("$now", UtcNow());
-        long id = (long)command.ExecuteScalar()!;
-        RecordActivity("GOAL_CREATED", $"Goal #{id}: {title}");
+        using var transaction = connection.BeginTransaction();
+        long id;
+        using (var command = connection.CreateCommand())
+        {
+            command.Transaction = transaction;
+            command.CommandText = """
+                INSERT INTO goals (title, status, created_utc, updated_utc)
+                VALUES ($title, 'active', $now, $now);
+                SELECT last_insert_rowid();
+                """;
+            command.Parameters.AddWithValue("$title", title);
+            command.Parameters.AddWithValue("$now", UtcNow());
+            id = (long)command.ExecuteScalar()!;
+        }
+        using (var log = connection.CreateCommand())
+        {
+            log.Transaction = transaction;
+            log.CommandText = "INSERT INTO activity_log (event, details, created_utc) VALUES ('GOAL_CREATED', $details, $now);";
+            log.Parameters.AddWithValue("$details", $"Goal #{id}: {title}");
+            log.Parameters.AddWithValue("$now", UtcNow());
+            log.ExecuteNonQuery();
+        }
+        transaction.Commit();
     }
 
     private List<(long Id, string Title, string Status)> LoadGoals()
@@ -439,18 +452,30 @@ internal sealed class MochiForm : Form
     private bool SaveTask(long goalId, string title)
     {
         using var connection = OpenDatabase();
-        using var command = connection.CreateCommand();
-        command.CommandText = """
-            INSERT INTO tasks (goal_id, title, status, created_utc)
-            SELECT $goalId, $title, 'pending', $now
-            WHERE EXISTS (SELECT 1 FROM goals WHERE id = $goalId AND status = 'active');
-            """;
-        command.Parameters.AddWithValue("$goalId", goalId);
-        command.Parameters.AddWithValue("$title", title);
-        command.Parameters.AddWithValue("$now", UtcNow());
-        bool saved = command.ExecuteNonQuery() == 1;
-        if (saved) RecordActivity("TASK_CREATED", $"Added task to goal #{goalId}: {title}");
-        return saved;
+        using var transaction = connection.BeginTransaction();
+        using (var command = connection.CreateCommand())
+        {
+            command.Transaction = transaction;
+            command.CommandText = """
+                INSERT INTO tasks (goal_id, title, status, created_utc)
+                SELECT $goalId, $title, 'pending', $now
+                WHERE EXISTS (SELECT 1 FROM goals WHERE id = $goalId AND status = 'active');
+                """;
+            command.Parameters.AddWithValue("$goalId", goalId);
+            command.Parameters.AddWithValue("$title", title);
+            command.Parameters.AddWithValue("$now", UtcNow());
+            if (command.ExecuteNonQuery() != 1) return false;
+        }
+        using (var log = connection.CreateCommand())
+        {
+            log.Transaction = transaction;
+            log.CommandText = "INSERT INTO activity_log (event, details, created_utc) VALUES ('TASK_CREATED', $details, $now);";
+            log.Parameters.AddWithValue("$details", $"Added task to goal #{goalId}: {title}");
+            log.Parameters.AddWithValue("$now", UtcNow());
+            log.ExecuteNonQuery();
+        }
+        transaction.Commit();
+        return true;
     }
 
     private List<(long Id, long GoalId, string Title, string Status)> LoadTasks(long? goalId = null)
@@ -473,42 +498,67 @@ internal sealed class MochiForm : Form
     private bool CompleteTask(long id)
     {
         using var connection = OpenDatabase();
-        using var command = connection.CreateCommand();
-        command.CommandText = """
-            UPDATE tasks SET status = 'completed', completed_utc = $now
-            WHERE id = $id AND status = 'pending'
-              AND EXISTS (SELECT 1 FROM goals WHERE goals.id = tasks.goal_id AND goals.status = 'active');
-            """;
-        command.Parameters.AddWithValue("$now", UtcNow());
-        command.Parameters.AddWithValue("$id", id);
-        bool completed = command.ExecuteNonQuery() == 1;
-        if (completed) RecordActivity("TASK_COMPLETED", $"Task #{id} marked completed.");
-        return completed;
+        using var transaction = connection.BeginTransaction();
+        using (var command = connection.CreateCommand())
+        {
+            command.Transaction = transaction;
+            command.CommandText = """
+                UPDATE tasks SET status = 'completed', completed_utc = $now
+                WHERE id = $id AND status = 'pending'
+                  AND EXISTS (SELECT 1 FROM goals WHERE goals.id = tasks.goal_id AND goals.status = 'active');
+                """;
+            command.Parameters.AddWithValue("$now", UtcNow());
+            command.Parameters.AddWithValue("$id", id);
+            if (command.ExecuteNonQuery() != 1) return false;
+        }
+        using (var log = connection.CreateCommand())
+        {
+            log.Transaction = transaction;
+            log.CommandText = "INSERT INTO activity_log (event, details, created_utc) VALUES ('TASK_COMPLETED', $details, $now);";
+            log.Parameters.AddWithValue("$details", $"Task #{id} marked completed.");
+            log.Parameters.AddWithValue("$now", UtcNow());
+            log.ExecuteNonQuery();
+        }
+        transaction.Commit();
+        return true;
     }
 
     private bool ChangeGoalStatus(long id, string status)
     {
         using var connection = OpenDatabase();
-        using var command = connection.CreateCommand();
-        command.CommandText = """
-            UPDATE goals
-            SET status = $status,
-                updated_utc = $now,
-                completed_utc = CASE WHEN $status = 'completed' THEN $now ELSE NULL END
-            WHERE id = $id
-              AND status <> 'completed'
-              AND (
-                    $status = 'completed'
-                    OR ($status = 'paused' AND status = 'active')
-                    OR ($status = 'active' AND status = 'paused')
-              );
-            """;
-        command.Parameters.AddWithValue("$status", status);
-        command.Parameters.AddWithValue("$now", UtcNow());
-        command.Parameters.AddWithValue("$id", id);
-        bool changed = command.ExecuteNonQuery() == 1;
-        if (changed) RecordActivity("GOAL_" + status.ToUpperInvariant(), $"Goal #{id} status changed to {status}.");
-        return changed;
+        using var transaction = connection.BeginTransaction();
+        using (var command = connection.CreateCommand())
+        {
+            command.Transaction = transaction;
+            command.CommandText = """
+                UPDATE goals
+                SET status = $status,
+                    updated_utc = $now,
+                    completed_utc = CASE WHEN $status = 'completed' THEN $now ELSE NULL END
+                WHERE id = $id
+                  AND status <> 'completed'
+                  AND (
+                        $status = 'completed'
+                        OR ($status = 'paused' AND status = 'active')
+                        OR ($status = 'active' AND status = 'paused')
+                  );
+                """;
+            command.Parameters.AddWithValue("$status", status);
+            command.Parameters.AddWithValue("$now", UtcNow());
+            command.Parameters.AddWithValue("$id", id);
+            if (command.ExecuteNonQuery() != 1) return false;
+        }
+        using (var log = connection.CreateCommand())
+        {
+            log.Transaction = transaction;
+            log.CommandText = "INSERT INTO activity_log (event, details, created_utc) VALUES ($event, $details, $now);";
+            log.Parameters.AddWithValue("$event", "GOAL_" + status.ToUpperInvariant());
+            log.Parameters.AddWithValue("$details", $"Goal #{id} status changed to {status}.");
+            log.Parameters.AddWithValue("$now", UtcNow());
+            log.ExecuteNonQuery();
+        }
+        transaction.Commit();
+        return true;
     }
 
     private bool TryHandleLocalCommand(string prompt)
