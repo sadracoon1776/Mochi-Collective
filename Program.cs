@@ -278,6 +278,9 @@ internal sealed class MochiForm : Form
         command.CommandText = """
             SELECT sender, body FROM (
                 SELECT id, sender, body FROM messages
+                WHERE sender IN ('YOU', 'MOCHI')
+                  AND body NOT LIKE '/remember %'
+                  AND body <> '/memories'
                 ORDER BY id DESC LIMIT 24
             ) ORDER BY id ASC;
             """;
