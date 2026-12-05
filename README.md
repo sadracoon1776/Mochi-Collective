@@ -37,12 +37,15 @@ The first-release goal is one self-contained Windows x64 application: `RUN.exe`.
   - `/task GOAL_ID description` — add a pending task to an active goal (maximum 500 characters).
   - `/tasks` or `/tasks GOAL_ID` — list pending and completed tasks.
   - `/task-done ID` — complete a pending task while its parent goal is active.
-- Durable local activity history in SQLite. `/activity` shows the latest 20 events; `/activity 1-100` selects how many recent events to display. Goal creation/status changes, task creation/completion, and approved plan creation are recorded with UTC timestamps.
+- Durable local activity history in SQLite. `/activity` shows the latest 20 events; `/activity 1-100` selects how many recent events to display. Goal creation/status changes, task creation/completion, approved plan creation, and execution requests are recorded with UTC timestamps.
 - Persistent execution policy controls in SQLite:
   - `/execution-status` — show whether execution is enabled and the configured limits.
   - `/execution-stop` — persistently disable execution; a disable event is recorded when the state changes.
   - `/execution-enable` — currently refuses to enable execution because no task executor exists yet.
-  - Execution defaults to disabled, with a maximum of 1 task per run and 60 seconds per run. Database constraints cap the configurable limits at 5 tasks and 300 seconds. These are policy settings only; no autonomous task execution is implemented.
+  - `/execution-request TASK_ID` — create a durable request for a pending task whose parent goal is active. Creating a request does not approve or run it.
+  - `/execution-history` — show the latest 20 execution requests; `/execution-history 1-50` selects the number to display.
+  - Execution requests are stored in SQLite with status and lifecycle timestamps. New requests start as `PENDING_APPROVAL`; an open-request constraint prevents duplicate pending/approved/running requests for the same task.
+  - Execution defaults to disabled, with a maximum of 1 task per run and 60 seconds per run. Database constraints cap the configurable limits at 5 tasks and 300 seconds. These are policy settings only; no autonomous task execution or request-approval command is implemented.
 - AI-assisted goal planning:
   - `/plan GOAL_ID` — ask the currently selected AI provider to propose 3–8 tasks for an active goal.
   - `/show-plan` — display the current unapproved proposal again.
@@ -57,9 +60,10 @@ These are persistence, planning, and manual tracking features. Mochi does **not*
 
 ## Build and verification
 
-The execution-policy version passed GitHub Actions restore, build, single-file publish, and artifact upload on December 5, 2026:
+The execution-request-ledger version passed GitHub Actions restore, build, single-file publish, and artifact upload on December 5, 2026:
 
-- [Latest successful execution-policy build](https://github.com/sadracoon1776/Mochi-Collective/actions/runs/47515846688)
+- [Latest successful execution-request-ledger build](https://github.com/sadracoon1776/Mochi-Collective/actions/runs/47517409425)
+- [Previous successful execution-policy build](https://github.com/sadracoon1776/Mochi-Collective/actions/runs/47515846688)
 - [Previous successful activity-history build](https://github.com/sadracoon1776/Mochi-Collective/actions/runs/47510943760)
 - [Previous successful AI-planning build](https://github.com/sadracoon1776/Mochi-Collective/actions/runs/47509599044)
 - Artifact: `RUN-exe` (download the artifact ZIP from the workflow run; artifacts are retained for 14 days).
@@ -95,8 +99,8 @@ Mochi cannot silently read, wake, or inject messages into an ordinary hosted Cha
 
 1. **Desktop and local storage:** complete; target-PC runtime testing remains.
 2. **AI chat:** OpenAI and Ollama adapters implemented; target-PC provider testing remains.
-3. **Persistent memory, goals, tasks, AI-assisted planning, and execution policy:** implemented and CI verified; planning requires explicit user approval before tasks are saved. Execution policy defaults to disabled; no executor exists yet.
-4. **Bounded autonomy:** implement a narrowly scoped task executor with per-run approval, enforced iteration/time budgets, an effective pause/stop mechanism, and durable execution-run records.
+3. **Persistent memory, goals, tasks, AI-assisted planning, execution policy, and execution-request ledger:** implemented and CI verified; planning requires explicit user approval before tasks are saved. Execution requests are durable but remain pending approval; execution policy defaults to disabled and no executor exists yet.
+4. **Bounded autonomy:** add explicit request approval/rejection, then implement a narrowly scoped task executor with enforced iteration/time budgets and an effective pause/stop mechanism. Execution must remain unavailable until these controls are implemented and verified.
 5. **Safe tools:** narrowly scoped tools with approval gates for consequential actions.
 6. **Collective:** multiple agent identities, private memory boundaries, durable message delivery and acknowledgements.
 7. **Backup and recovery:** verified GitHub mirror and tested restore.
