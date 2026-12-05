@@ -37,6 +37,7 @@ The first-release goal is one self-contained Windows x64 application: `RUN.exe`.
   - `/task GOAL_ID description` — add a pending task to an active goal (maximum 500 characters).
   - `/tasks` or `/tasks GOAL_ID` — list pending and completed tasks.
   - `/task-done ID` — complete a pending task while its parent goal is active.
+- Durable local activity history in SQLite. `/activity` shows the latest 20 events; `/activity 1-100` selects how many recent events to display. Goal creation/status changes, task creation/completion, and approved plan creation are recorded with UTC timestamps.
 - AI-assisted goal planning:
   - `/plan GOAL_ID` — ask the currently selected AI provider to propose 3–8 tasks for an active goal.
   - `/show-plan` — display the current unapproved proposal again.
@@ -51,9 +52,10 @@ These are persistence, planning, and manual tracking features. Mochi does **not*
 
 ## Build and verification
 
-The AI planning version passed GitHub Actions restore, build, single-file publish, and artifact upload on December 5, 2026:
+The activity-history version passed GitHub Actions restore, build, single-file publish, and artifact upload on December 5, 2026:
 
-- [Latest successful AI-planning build](https://github.com/sadracoon1776/Mochi-Collective/actions/runs/47509599044)
+- [Latest successful activity-history build](https://github.com/sadracoon1776/Mochi-Collective/actions/runs/47510943760)
+- [Previous successful AI-planning build](https://github.com/sadracoon1776/Mochi-Collective/actions/runs/47509599044)
 - Artifact: `RUN-exe` (download the artifact ZIP from the workflow run; artifacts are retained for 14 days).
 
 Earlier milestones:
