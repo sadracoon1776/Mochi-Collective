@@ -1,4 +1,7 @@
 using System.Globalization;
+using System.Net.Http.Headers;
+using System.Text;
+using System.Text.Json;
 using Microsoft.Data.Sqlite;
 
 namespace Mochi;
@@ -15,76 +18,87 @@ internal static class Program
 
 internal sealed class MochiForm : Form
 {
+    private static readonly HttpClient Http = new() { Timeout = TimeSpan.FromMinutes(2) };
     private readonly string _databasePath;
     private readonly Label _statusLabel;
     private readonly ListBox _messagesList;
     private readonly TextBox _messageInput;
+    private readonly TextBox _apiKeyInput;
+    private readonly TextBox _modelInput;
+    private readonly ComboBox _providerInput;
     private readonly Button _sendButton;
     private bool _databaseReady;
+    private bool _sending;
 
     public MochiForm()
     {
         _databasePath = Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-            "Mochi",
-            "mochi.db");
+            "Mochi", "mochi.db");
 
         Text = "Mochi Central";
         StartPosition = FormStartPosition.CenterScreen;
-        MinimumSize = new Size(680, 440);
-        Size = new Size(900, 620);
+        MinimumSize = new Size(760, 560);
+        Size = new Size(1000, 720);
         BackColor = Color.FromArgb(20, 24, 33);
         ForeColor = Color.White;
         Font = new Font("Segoe UI", 10F);
 
-        _statusLabel = new Label
-        {
-            AutoSize = true,
-            ForeColor = Color.LightGray,
-            Text = "Starting Mochi..."
-        };
-
+        _statusLabel = new Label { AutoSize = true, ForeColor = Color.LightGray, Text = "Starting Mochi..." };
         _messagesList = new ListBox
         {
-            Dock = DockStyle.Fill,
-            BackColor = Color.FromArgb(29, 35, 47),
-            ForeColor = Color.White,
-            BorderStyle = BorderStyle.FixedSingle,
-            Font = new Font("Consolas", 10F),
-            IntegralHeight = false,
-            HorizontalScrollbar = true
+            Dock = DockStyle.Fill, BackColor = Color.FromArgb(29, 35, 47), ForeColor = Color.White,
+            BorderStyle = BorderStyle.FixedSingle, Font = new Font("Segoe UI", 10F),
+            IntegralHeight = false, HorizontalScrollbar = true
         };
-
         _messageInput = new TextBox
         {
-            Dock = DockStyle.Fill,
-            PlaceholderText = "Write a message to Mochi...",
-            Font = new Font("Segoe UI", 11F),
-            BackColor = Color.FromArgb(29, 35, 47),
-            ForeColor = Color.White,
-            BorderStyle = BorderStyle.FixedSingle
+            Dock = DockStyle.Fill, PlaceholderText = "Talk to Mochi...",
+            Font = new Font("Segoe UI", 11F), BackColor = Color.FromArgb(29, 35, 47),
+            ForeColor = Color.White, BorderStyle = BorderStyle.FixedSingle
         };
+        _apiKeyInput = new TextBox
+        {
+            Width = 250, UseSystemPasswordChar = true, PlaceholderText = "OpenAI API key (session only)",
+            BackColor = Color.FromArgb(29, 35, 47), ForeColor = Color.White
+        };
+        _modelInput = new TextBox
+        {
+            Width = 145, Text = "gpt-4.1-mini",
+            BackColor = Color.FromArgb(29, 35, 47), ForeColor = Color.White
+        };
+        _providerInput = new ComboBox
+        {
+            DropDownStyle = ComboBoxStyle.DropDownList, Width = 125,
+            BackColor = Color.FromArgb(29, 35, 47), ForeColor = Color.White
+        };
+        _providerInput.Items.AddRange(["OpenAI", "Ollama"]);
+        _providerInput.SelectedIndex = 0;
 
         _sendButton = new Button
         {
-            Text = "Save message",
-            AutoSize = true,
-            Height = 36,
-            BackColor = Color.FromArgb(65, 105, 160),
-            ForeColor = Color.White,
-            FlatStyle = FlatStyle.Flat,
-            Enabled = false,
-            Margin = new Padding(8, 0, 0, 0)
+            Text = "Send", AutoSize = true, Height = 36,
+            BackColor = Color.FromArgb(65, 105, 160), ForeColor = Color.White,
+            FlatStyle = FlatStyle.Flat, Enabled = false, Margin = new Padding(8, 0, 0, 0)
         };
         _sendButton.FlatAppearance.BorderSize = 0;
-        _sendButton.Click += (_, _) => SaveCurrentMessage();
-        _messageInput.KeyDown += (_, e) =>
+        _sendButton.Click += async (_, _) => await SendCurrentMessageAsync();
+        _messageInput.KeyDown += async (_, e) =>
         {
             if (e.KeyCode == Keys.Enter && !e.Shift)
             {
                 e.SuppressKeyPress = true;
-                SaveCurrentMessage();
+                await SendCurrentMessageAsync();
             }
+        };
+        _providerInput.SelectedIndexChanged += (_, _) =>
+        {
+            bool openAi = _providerInput.SelectedItem?.ToString() == "OpenAI";
+            _apiKeyInput.Enabled = openAi;
+            _modelInput.Text = openAi ? "gpt-4.1-mini" : "llama3.2";
+            _statusLabel.Text = openAi
+                ? "OpenAI selected · API key is required and kept only for this session"
+                : "Ollama selected · local service must be running at http://localhost:11434";
         };
 
         BuildLayout();
@@ -96,63 +110,57 @@ internal sealed class MochiForm : Form
     {
         var layout = new TableLayoutPanel
         {
-            Dock = DockStyle.Fill,
-            ColumnCount = 1,
-            RowCount = 5,
-            Padding = new Padding(20),
-            BackColor = BackColor
+            Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 5,
+            Padding = new Padding(20), BackColor = BackColor
         };
-
-        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 64));
+        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 56));
         layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 38));
         layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 44));
         layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 54));
-        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 24));
 
         var heading = new Label
         {
-            Dock = DockStyle.Fill,
-            Text = "MOCHI CENTRAL",
+            Dock = DockStyle.Fill, Text = "MOCHI CENTRAL",
             Font = new Font("Segoe UI", 19F, FontStyle.Bold),
-            ForeColor = Color.White,
-            TextAlign = ContentAlignment.MiddleLeft
+            ForeColor = Color.White, TextAlign = ContentAlignment.MiddleLeft
         };
-
-        var statusPanel = new Panel
-        {
-            Dock = DockStyle.Fill,
-            Padding = new Padding(2, 5, 2, 5)
-        };
+        var statusPanel = new Panel { Dock = DockStyle.Fill, Padding = new Padding(2, 5, 2, 5) };
         statusPanel.Controls.Add(_statusLabel);
 
-        var inputPanel = new TableLayoutPanel
+        var providerPanel = new FlowLayoutPanel
         {
-            Dock = DockStyle.Fill,
-            ColumnCount = 2,
-            RowCount = 1
+            Dock = DockStyle.Fill, FlowDirection = FlowDirection.LeftToRight,
+            WrapContents = false, Padding = new Padding(0, 5, 0, 0)
         };
+        providerPanel.Controls.Add(new Label { Text = "Brain:", AutoSize = true, ForeColor = Color.Gainsboro, Padding = new Padding(0, 5, 4, 0) });
+        providerPanel.Controls.Add(_providerInput);
+        providerPanel.Controls.Add(_modelInput);
+        providerPanel.Controls.Add(_apiKeyInput);
+
+        var inputPanel = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 1 };
         inputPanel.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         inputPanel.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
         inputPanel.Controls.Add(_messageInput, 0, 0);
         inputPanel.Controls.Add(_sendButton, 1, 0);
 
+        var footer = new Label
+        {
+            Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft,
+            ForeColor = Color.Gray, Font = new Font("Segoe UI", 8.5F),
+            Text = "Persistent local chat · OpenAI cloud brain · Ollama local brain · No autonomous actions yet"
+        };
+
         layout.Controls.Add(heading, 0, 0);
         layout.Controls.Add(statusPanel, 0, 1);
         layout.Controls.Add(_messagesList, 0, 2);
-        layout.Controls.Add(inputPanel, 0, 3);
-
-        var footer = new Label
-        {
-            Dock = DockStyle.Bottom,
-            Height = 24,
-            TextAlign = ContentAlignment.MiddleLeft,
-            ForeColor = Color.Gray,
-            Font = new Font("Segoe UI", 8.5F),
-            Text = "Local foundation only · Agent connections and GitHub backups are not enabled yet"
-        };
-        layout.Controls.Add(footer, 0, 4);
-
+        layout.Controls.Add(providerPanel, 0, 3);
+        layout.Controls.Add(inputPanel, 0, 4);
         Controls.Add(layout);
+        var footerPanel = new Panel { Dock = DockStyle.Bottom, Height = 24, Padding = new Padding(20, 0, 20, 0) };
+        footerPanel.Controls.Add(footer);
+        Controls.Add(footerPanel);
+        footer.BringToFront();
     }
 
     private void InitializeDatabase()
@@ -160,156 +168,241 @@ internal sealed class MochiForm : Form
         try
         {
             Directory.CreateDirectory(Path.GetDirectoryName(_databasePath)!);
-
             using var connection = OpenDatabase();
             using var command = connection.CreateCommand();
-
             command.CommandText = """
                 CREATE TABLE IF NOT EXISTS messages (
-                    id          INTEGER PRIMARY KEY AUTOINCREMENT,
-                    sender      TEXT NOT NULL,
-                    body        TEXT NOT NULL CHECK (length(trim(body)) > 0),
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    sender TEXT NOT NULL,
+                    body TEXT NOT NULL CHECK (length(trim(body)) > 0),
                     created_utc TEXT NOT NULL
                 );
                 """;
             command.ExecuteNonQuery();
 
-            using var seedCommand = connection.CreateCommand();
-            seedCommand.CommandText = """
+            using var seed = connection.CreateCommand();
+            seed.CommandText = """
                 INSERT INTO messages (sender, body, created_utc)
-                SELECT 'MOCHI', 'Local memory initialized.', $createdUtc
+                SELECT 'MOCHI', 'Mochi is awake. Choose a brain and say hello.', $createdUtc
                 WHERE NOT EXISTS (SELECT 1 FROM messages);
                 """;
-            seedCommand.Parameters.AddWithValue(
-                "$createdUtc",
-                DateTimeOffset.UtcNow.ToString("O", CultureInfo.InvariantCulture));
-            seedCommand.ExecuteNonQuery();
+            seed.Parameters.AddWithValue("$createdUtc", UtcNow());
+            seed.ExecuteNonQuery();
 
             _databaseReady = true;
-            _statusLabel.Text = "ONLINE  ·  Local database ready";
+            _statusLabel.Text = "LOCAL MEMORY ONLINE · Choose OpenAI or Ollama to start chatting";
             _statusLabel.ForeColor = Color.LightGreen;
             _sendButton.Enabled = true;
         }
         catch (Exception ex)
         {
             _databaseReady = false;
-            _statusLabel.Text = "OFFLINE  ·  Database could not be opened";
+            _statusLabel.Text = "OFFLINE · Local database unavailable";
             _statusLabel.ForeColor = Color.Salmon;
-            MessageBox.Show(
-                this,
-                $"Mochi could not open its local database.\n\n{ex.Message}",
-                "Mochi startup error",
-                MessageBoxButtons.OK,
-                MessageBoxIcon.Error);
+            MessageBox.Show(this, ex.Message, "Mochi startup error", MessageBoxButtons.OK, MessageBoxIcon.Error);
         }
     }
 
+    private static string UtcNow() =>
+        DateTimeOffset.UtcNow.ToString("O", CultureInfo.InvariantCulture);
+
     private SqliteConnection OpenDatabase()
     {
-        var connection = new SqliteConnection(
-            new SqliteConnectionStringBuilder
-            {
-                DataSource = _databasePath,
-                Mode = SqliteOpenMode.ReadWriteCreate
-            }.ToString());
-
+        var connection = new SqliteConnection(new SqliteConnectionStringBuilder
+        {
+            DataSource = _databasePath, Mode = SqliteOpenMode.ReadWriteCreate
+        }.ToString());
         connection.Open();
         return connection;
     }
 
-    private void SaveCurrentMessage()
+    private void SaveMessage(string sender, string body)
     {
-        var body = _messageInput.Text.Trim();
+        using var connection = OpenDatabase();
+        using var command = connection.CreateCommand();
+        command.CommandText = """
+            INSERT INTO messages (sender, body, created_utc)
+            VALUES ($sender, $body, $createdUtc);
+            """;
+        command.Parameters.AddWithValue("$sender", sender);
+        command.Parameters.AddWithValue("$body", body);
+        command.Parameters.AddWithValue("$createdUtc", UtcNow());
+        command.ExecuteNonQuery();
+    }
 
-        if (!_databaseReady || body.Length == 0)
+    private List<(string Role, string Content)> LoadConversation()
+    {
+        var history = new List<(string Role, string Content)>();
+        using var connection = OpenDatabase();
+        using var command = connection.CreateCommand();
+        command.CommandText = """
+            SELECT sender, body FROM (
+                SELECT id, sender, body FROM messages
+                ORDER BY id DESC LIMIT 24
+            ) ORDER BY id ASC;
+            """;
+        using var reader = command.ExecuteReader();
+        while (reader.Read())
         {
+            string sender = reader.GetString(0);
+            string role = sender == "YOU" ? "user" : "assistant";
+            history.Add((role, reader.GetString(1)));
+        }
+        return history;
+    }
+
+    private async Task SendCurrentMessageAsync()
+    {
+        string prompt = _messageInput.Text.Trim();
+        if (!_databaseReady || _sending || prompt.Length == 0) return;
+
+        bool openAi = _providerInput.SelectedItem?.ToString() == "OpenAI";
+        string model = _modelInput.Text.Trim();
+        string apiKey = _apiKeyInput.Text.Trim();
+
+        if (model.Length == 0)
+        {
+            MessageBox.Show(this, "Enter a model name first.", "Mochi", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            return;
+        }
+        if (openAi && apiKey.Length == 0)
+        {
+            MessageBox.Show(this, "Paste your OpenAI API key into the masked key field. It is not saved to disk.", "API key required", MessageBoxButtons.OK, MessageBoxIcon.Information);
             return;
         }
 
+        _sending = true;
+        _sendButton.Enabled = false;
+        _messageInput.Enabled = false;
+        _statusLabel.Text = $"THINKING · {(_providerInput.SelectedItem)} / {model}";
+        _statusLabel.ForeColor = Color.Khaki;
+
         try
         {
-            using var connection = OpenDatabase();
-            using var command = connection.CreateCommand();
-
-            command.CommandText = """
-                INSERT INTO messages (sender, body, created_utc)
-                VALUES ($sender, $body, $createdUtc);
-                """;
-            command.Parameters.AddWithValue("$sender", "YOU");
-            command.Parameters.AddWithValue("$body", body);
-            command.Parameters.AddWithValue(
-                "$createdUtc",
-                DateTimeOffset.UtcNow.ToString("O", CultureInfo.InvariantCulture));
-            command.ExecuteNonQuery();
-
+            SaveMessage("YOU", prompt);
             _messageInput.Clear();
             RefreshMessages();
-            _statusLabel.Text = "ONLINE  ·  Message saved locally";
+
+            var history = LoadConversation();
+            string answer = openAi
+                ? await AskOpenAiAsync(model, apiKey, history)
+                : await AskOllamaAsync(model, history);
+
+            if (string.IsNullOrWhiteSpace(answer))
+                throw new InvalidOperationException("The selected AI provider returned an empty response.");
+
+            SaveMessage("MOCHI", answer.Trim());
+            RefreshMessages();
+            _statusLabel.Text = $"ONLINE · Reply received from {(_providerInput.SelectedItem)}";
             _statusLabel.ForeColor = Color.LightGreen;
         }
         catch (Exception ex)
         {
-            _statusLabel.Text = "WARNING  ·  Message was not saved";
+            string safeError = ex.Message;
+            SaveMessage("SYSTEM", $"AI request failed: {safeError}");
+            RefreshMessages();
+            _statusLabel.Text = "PROVIDER ERROR · Check settings and provider availability";
             _statusLabel.ForeColor = Color.Salmon;
-            MessageBox.Show(
-                this,
-                $"Mochi could not save that message.\n\n{ex.Message}",
-                "Save error",
-                MessageBoxButtons.OK,
-                MessageBoxIcon.Error);
         }
+        finally
+        {
+            _sending = false;
+            _sendButton.Enabled = _databaseReady;
+            _messageInput.Enabled = true;
+            _messageInput.Focus();
+        }
+    }
+
+    private static async Task<string> AskOpenAiAsync(
+        string model, string apiKey, List<(string Role, string Content)> history)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Post, "https://api.openai.com/v1/chat/completions");
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", apiKey);
+        request.Content = JsonContent.Create(new
+        {
+            model,
+            messages = new object[]
+            {
+                new { role = "system", content = "You are Mochi, a persistent, thoughtful, playful AI assistant. Be honest about uncertainty and never claim to have taken actions you did not take. You can use the conversation history supplied to you, but do not claim consciousness or capabilities you do not possess." }
+            }.Concat(history.Select(m => (object)new { role = m.Role, content = m.Content })).ToArray()
+        });
+
+        using var response = await Http.SendAsync(request);
+        string body = await response.Content.ReadAsStringAsync();
+        if (!response.IsSuccessStatusCode)
+            throw new InvalidOperationException($"OpenAI returned HTTP {(int)response.StatusCode}: {ExtractProviderError(body)}");
+
+        using var document = JsonDocument.Parse(body);
+        return document.RootElement.GetProperty("choices")[0]
+            .GetProperty("message").GetProperty("content").GetString() ?? "";
+    }
+
+    private static async Task<string> AskOllamaAsync(
+        string model, List<(string Role, string Content)> history)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Post, "http://localhost:11434/api/chat");
+        request.Content = JsonContent.Create(new
+        {
+            model,
+            stream = false,
+            messages = new object[]
+            {
+                new { role = "system", content = "You are Mochi, a persistent, thoughtful, playful AI assistant. Be honest about uncertainty and never claim to have taken actions you did not take. Do not claim consciousness or capabilities you do not possess." }
+            }.Concat(history.Select(m => (object)new { role = m.Role, content = m.Content })).ToArray()
+        });
+
+        using var response = await Http.SendAsync(request);
+        string body = await response.Content.ReadAsStringAsync();
+        if (!response.IsSuccessStatusCode)
+            throw new InvalidOperationException($"Ollama returned HTTP {(int)response.StatusCode}: {ExtractProviderError(body)}");
+
+        using var document = JsonDocument.Parse(body);
+        return document.RootElement.GetProperty("message").GetProperty("content").GetString() ?? "";
+    }
+
+    private static string ExtractProviderError(string body)
+    {
+        try
+        {
+            using var document = JsonDocument.Parse(body);
+            if (document.RootElement.TryGetProperty("error", out var error))
+                return error.ValueKind == JsonValueKind.String ? error.GetString() ?? body : error.ToString();
+        }
+        catch (JsonException) { }
+        return body.Length > 500 ? body[..500] : body;
     }
 
     private void RefreshMessages()
     {
-        if (!_databaseReady)
-        {
-            return;
-        }
-
+        if (!_databaseReady) return;
         try
         {
             var rows = new List<string>();
-
             using var connection = OpenDatabase();
             using var command = connection.CreateCommand();
             command.CommandText = """
-                SELECT sender, body, created_utc
-                FROM messages
-                ORDER BY id DESC
-                LIMIT 200;
+                SELECT sender, body, created_utc FROM messages
+                ORDER BY id DESC LIMIT 200;
                 """;
-
             using var reader = command.ExecuteReader();
             while (reader.Read())
             {
-                var sender = reader.GetString(0);
-                var body = reader.GetString(1);
-                var createdUtc = reader.GetString(2);
-                var localTime = DateTimeOffset.Parse(
-                    createdUtc,
-                    CultureInfo.InvariantCulture,
-                    DateTimeStyles.None).ToLocalTime();
-
-                rows.Add($"{localTime:yyyy-MM-dd HH:mm:ss}  [{sender}]  {body}");
+                string sender = reader.GetString(0);
+                string body = reader.GetString(1);
+                var time = DateTimeOffset.Parse(reader.GetString(2), CultureInfo.InvariantCulture, DateTimeStyles.None).ToLocalTime();
+                rows.Add($"{time:yyyy-MM-dd HH:mm:ss}  [{sender}]  {body}");
             }
-
             rows.Reverse();
             _messagesList.BeginUpdate();
             _messagesList.Items.Clear();
             _messagesList.Items.AddRange(rows.Cast<object>().ToArray());
             _messagesList.EndUpdate();
+            if (_messagesList.Items.Count > 0) _messagesList.TopIndex = _messagesList.Items.Count - 1;
         }
         catch (Exception ex)
         {
-            _statusLabel.Text = "WARNING  ·  Could not load saved messages";
+            _statusLabel.Text = $"MEMORY ERROR · {ex.Message}";
             _statusLabel.ForeColor = Color.Salmon;
-            MessageBox.Show(
-                this,
-                $"Mochi could not load its saved messages.\n\n{ex.Message}",
-                "Memory error",
-                MessageBoxButtons.OK,
-                MessageBoxIcon.Error);
         }
     }
 }
