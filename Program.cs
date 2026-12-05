@@ -149,7 +149,7 @@ internal sealed class MochiForm : Form
         {
             Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft,
             ForeColor = Color.Gray, Font = new Font("Segoe UI", 8.5F),
-            Text = "Persistent local chat · OpenAI cloud brain · Ollama local brain · No autonomous actions yet"
+            Text = "Persistent local chat · OpenAI cloud brain · Ollama local brain · Goal and task tracking"
         };
 
         layout.Controls.Add(heading, 0, 0);
@@ -190,6 +190,15 @@ internal sealed class MochiForm : Form
                         CHECK (status IN ('active', 'paused', 'completed')),
                     created_utc TEXT NOT NULL,
                     updated_utc TEXT NOT NULL,
+                    completed_utc TEXT
+                );
+                CREATE TABLE IF NOT EXISTS tasks (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    goal_id INTEGER NOT NULL REFERENCES goals(id),
+                    title TEXT NOT NULL CHECK (length(trim(title)) > 0),
+                    status TEXT NOT NULL DEFAULT 'pending'
+                        CHECK (status IN ('pending', 'completed')),
+                    created_utc TEXT NOT NULL,
                     completed_utc TEXT
                 );
                 """;
@@ -295,6 +304,52 @@ internal sealed class MochiForm : Form
         return goals;
     }
 
+    private bool SaveTask(long goalId, string title)
+    {
+        using var connection = OpenDatabase();
+        using var command = connection.CreateCommand();
+        command.CommandText = """
+            INSERT INTO tasks (goal_id, title, status, created_utc)
+            SELECT $goalId, $title, 'pending', $now
+            WHERE EXISTS (SELECT 1 FROM goals WHERE id = $goalId AND status = 'active');
+            """;
+        command.Parameters.AddWithValue("$goalId", goalId);
+        command.Parameters.AddWithValue("$title", title);
+        command.Parameters.AddWithValue("$now", UtcNow());
+        return command.ExecuteNonQuery() == 1;
+    }
+
+    private List<(long Id, long GoalId, string Title, string Status)> LoadTasks(long? goalId = null)
+    {
+        var tasks = new List<(long Id, long GoalId, string Title, string Status)>();
+        using var connection = OpenDatabase();
+        using var command = connection.CreateCommand();
+        command.CommandText = """
+            SELECT id, goal_id, title, status FROM tasks
+            WHERE $goalId IS NULL OR goal_id = $goalId
+            ORDER BY CASE status WHEN 'pending' THEN 0 ELSE 1 END, goal_id, id;
+            """;
+        command.Parameters.AddWithValue("$goalId", goalId.HasValue ? goalId.Value : DBNull.Value);
+        using var reader = command.ExecuteReader();
+        while (reader.Read())
+            tasks.Add((reader.GetInt64(0), reader.GetInt64(1), reader.GetString(2), reader.GetString(3)));
+        return tasks;
+    }
+
+    private bool CompleteTask(long id)
+    {
+        using var connection = OpenDatabase();
+        using var command = connection.CreateCommand();
+        command.CommandText = """
+            UPDATE tasks SET status = 'completed', completed_utc = $now
+            WHERE id = $id AND status = 'pending'
+              AND EXISTS (SELECT 1 FROM goals WHERE goals.id = tasks.goal_id AND goals.status = 'active');
+            """;
+        command.Parameters.AddWithValue("$now", UtcNow());
+        command.Parameters.AddWithValue("$id", id);
+        return command.ExecuteNonQuery() == 1;
+    }
+
     private bool ChangeGoalStatus(long id, string status)
     {
         using var connection = OpenDatabase();
@@ -353,6 +408,42 @@ internal sealed class MochiForm : Form
             reply = goals.Count == 0
                 ? "No goals yet. Add one with /goal followed by a description."
                 : "Your goals:\n" + string.Join("\n", goals.Select(g => $"#{g.Id} [{g.Status.ToUpperInvariant()}] {g.Title}"));
+        }
+        else if (prompt.StartsWith("/task ", StringComparison.OrdinalIgnoreCase))
+        {
+            string[] parts = prompt[6..].Trim().Split(' ', 2, StringSplitOptions.RemoveEmptyEntries);
+            if (parts.Length != 2 || !long.TryParse(parts[0], NumberStyles.None, CultureInfo.InvariantCulture, out long goalId) || goalId <= 0)
+                reply = "Usage: /task <goal ID> <task description>";
+            else if (parts[1].Length > 500)
+                reply = "Task descriptions must be 500 characters or fewer.";
+            else
+                reply = SaveTask(goalId, parts[1])
+                    ? $"Task added to active goal #{goalId}."
+                    : $"Active goal #{goalId} was not found. Paused or completed goals cannot accept tasks.";
+        }
+        else if (prompt.Equals("/tasks", StringComparison.OrdinalIgnoreCase)
+            || prompt.StartsWith("/tasks ", StringComparison.OrdinalIgnoreCase))
+        {
+            long? goalFilter = null;
+            if (prompt.Length > 6)
+            {
+                if (!long.TryParse(prompt[7..].Trim(), NumberStyles.None, CultureInfo.InvariantCulture, out long parsedId) || parsedId <= 0)
+                    reply = "Usage: /tasks or /tasks <goal ID>";
+                else goalFilter = parsedId;
+            }
+            if (reply is null)
+            {
+                var tasks = LoadTasks(goalFilter);
+                reply = tasks.Count == 0
+                    ? "No tasks found. Add one with /task <goal ID> <description>."
+                    : "Tasks:\\n" + string.Join("\\n", tasks.Select(t => $"Task #{t.Id} · Goal #{t.GoalId} [{t.Status.ToUpperInvariant()}] {t.Title}"));
+            }
+        }
+        else if (TryParseGoalCommand(prompt, "/task-done ", out long taskDoneId))
+        {
+            reply = CompleteTask(taskDoneId)
+                ? $"Task #{taskDoneId} marked completed."
+                : $"Pending task #{taskDoneId} was not found, or its goal is not active.";
         }
         else if (TryParseGoalCommand(prompt, "/done ", out long doneId))
         {
