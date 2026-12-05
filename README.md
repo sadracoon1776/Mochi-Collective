@@ -28,13 +28,17 @@ The first-release goal is one self-contained Windows x64 application: `RUN.exe`.
 - OpenAI chat completions over HTTPS.
 - Local Ollama chat at `http://localhost:11434/api/chat`.
 - Explicit long-term memories in a separate SQLite table. Use `/remember your fact here` to save one and `/memories` to list them. The most recent 40 saved memories are included in the AI system context.
-- Persistent local goal tracking in a separate SQLite table:
+- Persistent local goal and task tracking in separate SQLite tables:
   - `/goal description` — create an active goal (maximum 500 characters).
   - `/goals` — list goals and their IDs/status.
   - `/pause ID` — pause an active goal.
   - `/resume ID` — resume a paused goal.
   - `/done ID` — mark a goal completed.
-- Memory and goal commands run locally and do not require an AI provider or API key.
+  - `/task GOAL_ID description` — add a pending task to an active goal (maximum 500 characters).
+  - `/tasks` or `/tasks GOAL_ID` — list pending and completed tasks.
+  - `/task-done ID` — complete a pending task while its parent goal is active.
+- Memory, goal, and task commands run locally and do not require an AI provider or API key.
+- Tasks are durable manual checklists attached to active goals; they are not generated or executed autonomously.
 - The database is created automatically on first launch; existing databases gain new tables through `CREATE TABLE IF NOT EXISTS`.
 
 These are persistence and manual tracking features. Mochi does **not** yet autonomously execute goals, run scheduled background cycles, operate the filesystem, or control other applications.
@@ -46,9 +50,10 @@ The AI-connected source version passed GitHub Actions restore, build, single-fil
 - [Successful AI-chat build](https://github.com/sadracoon1776/Mochi-Collective/actions/runs/47465038384)
 - Artifact: `RUN-exe`, approximately 47.4 MB, retained for 14 days after that run.
 
-The goal-manager change is a newer commit and its own Windows build is currently being checked:
+The goal-manager and task-tracking changes also passed Windows restore, build, single-file publish, and artifact upload:
 
-- [Latest workflow run](https://github.com/sadracoon1776/Mochi-Collective/actions/runs/47465314196)
+- [Successful goal-manager build](https://github.com/sadracoon1776/Mochi-Collective/actions/runs/47465314196)
+- [Latest task-tracking build](https://github.com/sadracoon1776/Mochi-Collective/actions/runs/47465314196)
 
 A successful CI build verifies compilation and publishing, not runtime behavior on the user's PC. OpenAI and Ollama connectivity and local command behaviour still require a target-PC test.
 
@@ -76,7 +81,7 @@ Mochi cannot silently read, wake, or inject messages into an ordinary hosted Cha
 
 1. **Desktop and local storage:** complete; target-PC runtime testing remains.
 2. **AI chat:** OpenAI and Ollama adapters implemented; target-PC provider testing remains.
-3. **Persistent memory and goals:** explicit local memory and manual goal-state tracking implemented; CI check pending for the latest goal-manager change.
+3. **Persistent memory, goals, and task lists:** explicit local memory, goal-state tracking, and manual tasks attached to goals implemented; CI verified.
 4. **Bounded autonomy:** task breakdown, scheduled cycles, iteration/time budgets, pause/stop controls, and durable execution logs.
 5. **Safe tools:** narrowly scoped tools with approval gates for consequential actions.
 6. **Collective:** multiple agent identities, private memory boundaries, durable message delivery and acknowledgements.
