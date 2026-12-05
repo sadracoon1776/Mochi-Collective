@@ -264,14 +264,30 @@ internal sealed class MochiForm : Form
     private void SaveMemory(string body)
     {
         using var connection = OpenDatabase();
-        using var command = connection.CreateCommand();
-        command.CommandText = """
-            INSERT OR IGNORE INTO memories (body, created_utc)
-            VALUES ($body, $createdUtc);
-            """;
-        command.Parameters.AddWithValue("$body", body);
-        command.Parameters.AddWithValue("$createdUtc", UtcNow());
-        command.ExecuteNonQuery();
+        using var transaction = connection.BeginTransaction();
+        using (var command = connection.CreateCommand())
+        {
+            command.Transaction = transaction;
+            command.CommandText = """
+                INSERT OR IGNORE INTO memories (body, created_utc)
+                VALUES ($body, $createdUtc);
+                """;
+            command.Parameters.AddWithValue("$body", body);
+            command.Parameters.AddWithValue("$createdUtc", UtcNow());
+            if (command.ExecuteNonQuery() == 1)
+            {
+                using var log = connection.CreateCommand();
+                log.Transaction = transaction;
+                log.CommandText = """
+                    INSERT INTO activity_log (event, details, created_utc)
+                    VALUES ('MEMORY_SAVED', $details, $now);
+                    """;
+                log.Parameters.AddWithValue("$details", "A new long-term memory was saved.");
+                log.Parameters.AddWithValue("$now", UtcNow());
+                log.ExecuteNonQuery();
+            }
+        }
+        transaction.Commit();
     }
 
     private List<string> LoadMemories()
