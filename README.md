@@ -37,27 +37,33 @@ The first-release goal is one self-contained Windows x64 application: `RUN.exe`.
   - `/task GOAL_ID description` — add a pending task to an active goal (maximum 500 characters).
   - `/tasks` or `/tasks GOAL_ID` — list pending and completed tasks.
   - `/task-done ID` — complete a pending task while its parent goal is active.
-- Memory, goal, and task commands run locally and do not require an AI provider or API key.
-- Tasks are durable manual checklists attached to active goals; they are not generated or executed autonomously.
+- AI-assisted goal planning:
+  - `/plan GOAL_ID` — ask the currently selected AI provider to propose 3–8 tasks for an active goal.
+  - `/show-plan` — display the current unapproved proposal again.
+  - `/approve-plan` — save the proposed tasks to the local database in one transaction.
+  - `/reject-plan` — discard the proposal without saving tasks.
+- A proposed plan is held in application memory only. Closing Mochi discards an unapproved proposal. No proposed task is saved until the user explicitly approves it.
+- Memory, goal, and task commands run locally and do not require an AI provider or API key. The `/plan` command does require the selected provider to be configured and available.
+- Tasks are durable manual checklists attached to active goals; Mochi does not execute them autonomously.
 - The database is created automatically on first launch; existing databases gain new tables through `CREATE TABLE IF NOT EXISTS`.
 
-These are persistence and manual tracking features. Mochi does **not** yet autonomously execute goals, run scheduled background cycles, operate the filesystem, or control other applications.
+These are persistence, planning, and manual tracking features. Mochi does **not** yet autonomously execute goals, run scheduled background cycles, operate the filesystem, or control other applications.
 
 ## Build and verification
 
-The AI-connected source version passed GitHub Actions restore, build, single-file publish, and artifact upload on December 5, 2026:
+The AI planning version passed GitHub Actions restore, build, single-file publish, and artifact upload on December 5, 2026:
 
+- [Latest successful AI-planning build](https://github.com/sadracoon1776/Mochi-Collective/actions/runs/47509599044)
+- Artifact: `RUN-exe` (download the artifact ZIP from the workflow run; artifacts are retained for 14 days).
+
+Earlier milestones:
 - [Successful AI-chat build](https://github.com/sadracoon1776/Mochi-Collective/actions/runs/47465038384)
-- Artifact: `RUN-exe`, approximately 47.4 MB, retained for 14 days after that run.
-
-The goal-manager and task-tracking changes also passed Windows restore, build, single-file publish, and artifact upload:
-
 - [Successful goal-manager build](https://github.com/sadracoon1776/Mochi-Collective/actions/runs/47465314196)
-- [Latest task-tracking build](https://github.com/sadracoon1776/Mochi-Collective/actions/runs/47465314196)
+- [Successful task-tracking build](https://github.com/sadracoon1776/Mochi-Collective/actions/runs/47509256647)
 
-A successful CI build verifies compilation and publishing, not runtime behavior on the user's PC. OpenAI and Ollama connectivity and local command behaviour still require a target-PC test.
+A successful CI build verifies compilation and publishing, not runtime behavior on the user's PC. OpenAI and Ollama connectivity, planning responses, and local command behaviour still require a target-PC test.
 
-To download the latest verified build, open the relevant successful workflow run, download the `RUN-exe` artifact ZIP, extract it, and launch `RUN.exe`.
+To download the latest verified build, open the latest successful workflow run, download the `RUN-exe` artifact ZIP, extract it, and launch `RUN.exe`.
 
 For a local Windows development publish with the .NET 10 SDK:
 
@@ -67,7 +73,7 @@ dotnet publish .\\Mochi.csproj -c Release
 
 ## Not implemented yet
 
-- Automatic goal breakdown and autonomous execution.
+- Autonomous execution of approved tasks.
 - Scheduled wake-up / bounded work cycles and a reliable stop switch.
 - Tool permissions and approval gates for file, shell, web, and application actions.
 - Agent identities, inboxes, acknowledgements, retries, and multi-agent coordination.
@@ -81,11 +87,11 @@ Mochi cannot silently read, wake, or inject messages into an ordinary hosted Cha
 
 1. **Desktop and local storage:** complete; target-PC runtime testing remains.
 2. **AI chat:** OpenAI and Ollama adapters implemented; target-PC provider testing remains.
-3. **Persistent memory, goals, and task lists:** explicit local memory, goal-state tracking, and manual tasks attached to goals implemented; CI verified.
-4. **Bounded autonomy:** task breakdown, scheduled cycles, iteration/time budgets, pause/stop controls, and durable execution logs.
+3. **Persistent memory, goals, tasks, and AI-assisted planning:** implemented and CI verified; planning requires explicit user approval before tasks are saved.
+4. **Bounded autonomy:** controlled task execution, scheduled cycles, iteration/time budgets, pause/stop controls, and durable execution logs.
 5. **Safe tools:** narrowly scoped tools with approval gates for consequential actions.
 6. **Collective:** multiple agent identities, private memory boundaries, durable message delivery and acknowledgements.
 7. **Backup and recovery:** verified GitHub mirror and tested restore.
 8. **Convenience:** Windows startup, tray mode, updates, and recovery.
 
-A goal manager is not an autonomous worker yet. Each stage must pass its own checks before expanding Mochi's permissions or autonomy.
+A planner is not an autonomous worker yet. Each stage must pass its own checks before expanding Mochi's permissions or autonomy.
