@@ -436,7 +436,7 @@ internal sealed class MochiForm : Form
                 var tasks = LoadTasks(goalFilter);
                 reply = tasks.Count == 0
                     ? "No tasks found. Add one with /task <goal ID> <description>."
-                    : "Tasks:\\n" + string.Join("\\n", tasks.Select(t => $"Task #{t.Id} · Goal #{t.GoalId} [{t.Status.ToUpperInvariant()}] {t.Title}"));
+                    : "Tasks:\n" + string.Join("\n", tasks.Select(t => $"Task #{t.Id} · Goal #{t.GoalId} [{t.Status.ToUpperInvariant()}] {t.Title}"));
             }
         }
         else if (TryParseGoalCommand(prompt, "/task-done ", out long taskDoneId))
