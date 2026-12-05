@@ -208,8 +208,26 @@ internal sealed class MochiForm : Form
                     details TEXT NOT NULL,
                     created_utc TEXT NOT NULL
                 );
+                CREATE TABLE IF NOT EXISTS execution_control (
+                    id INTEGER PRIMARY KEY CHECK (id = 1),
+                    enabled INTEGER NOT NULL DEFAULT 0 CHECK (enabled IN (0, 1)),
+                    max_tasks_per_run INTEGER NOT NULL DEFAULT 1 CHECK (max_tasks_per_run BETWEEN 1 AND 5),
+                    max_runtime_seconds INTEGER NOT NULL DEFAULT 60 CHECK (max_runtime_seconds BETWEEN 1 AND 300),
+                    updated_utc TEXT NOT NULL
+                );
                 """;
             command.ExecuteNonQuery();
+
+            using (var executionSeed = connection.CreateCommand())
+            {
+                executionSeed.CommandText = """
+                    INSERT OR IGNORE INTO execution_control
+                        (id, enabled, max_tasks_per_run, max_runtime_seconds, updated_utc)
+                    VALUES (1, 0, 1, 60, $now);
+                    """;
+                executionSeed.Parameters.AddWithValue("$now", UtcNow());
+                executionSeed.ExecuteNonQuery();
+            }
 
             using var seed = connection.CreateCommand();
             seed.CommandText = """
@@ -300,6 +318,48 @@ internal sealed class MochiForm : Form
         while (reader.Read()) memories.Add(reader.GetString(0));
         memories.Reverse();
         return memories;
+    }
+
+    private (bool Enabled, int MaxTasks, int MaxSeconds) LoadExecutionPolicy()
+    {
+        using var connection = OpenDatabase();
+        using var command = connection.CreateCommand();
+        command.CommandText = """
+            SELECT enabled, max_tasks_per_run, max_runtime_seconds
+            FROM execution_control WHERE id = 1;
+            """;
+        using var reader = command.ExecuteReader();
+        if (!reader.Read())
+            throw new InvalidOperationException("Execution safety policy is missing.");
+        return (reader.GetInt32(0) == 1, reader.GetInt32(1), reader.GetInt32(2));
+    }
+
+    private void StopExecution()
+    {
+        using var connection = OpenDatabase();
+        using var transaction = connection.BeginTransaction();
+        using (var command = connection.CreateCommand())
+        {
+            command.Transaction = transaction;
+            command.CommandText = """
+                UPDATE execution_control
+                SET enabled = 0, updated_utc = $now
+                WHERE id = 1 AND enabled <> 0;
+                """;
+            command.Parameters.AddWithValue("$now", UtcNow());
+            if (command.ExecuteNonQuery() == 1)
+            {
+                using var log = connection.CreateCommand();
+                log.Transaction = transaction;
+                log.CommandText = """
+                    INSERT INTO activity_log (event, details, created_utc)
+                    VALUES ('EXECUTION_DISABLED', 'Execution disabled by the user.', $now);
+                    """;
+                log.Parameters.AddWithValue("$now", UtcNow());
+                log.ExecuteNonQuery();
+            }
+        }
+        transaction.Commit();
     }
 
     private void RecordActivity(string eventName, string details)
@@ -601,7 +661,26 @@ internal sealed class MochiForm : Form
         {
             reply = FormatPendingPlan();
         }
-        if (prompt.StartsWith("/remember ", StringComparison.OrdinalIgnoreCase))
+        if (prompt.Equals("/execution-status", StringComparison.OrdinalIgnoreCase))
+        {
+            var policy = LoadExecutionPolicy();
+            reply = "Task execution: " + (policy.Enabled ? "ENABLED" : "DISABLED")
+                + "\\nSafety limits: at most " + policy.MaxTasks + " task(s) per run; "
+                + policy.MaxSeconds + " seconds per run."
+                + "\\nNo task executor is installed yet, so Mochi cannot perform task actions.";
+        }
+        else if (prompt.Equals("/execution-stop", StringComparison.OrdinalIgnoreCase))
+        {
+            StopExecution();
+            reply = "Execution is disabled and the stop state is saved locally. "
+                + "Mochi currently has no task executor, so no background task actions can run.";
+        }
+        else if (prompt.Equals("/execution-enable", StringComparison.OrdinalIgnoreCase))
+        {
+            reply = "Execution cannot be enabled: the safe task executor is not implemented. "
+                + "The policy remains disabled by default.";
+        }
+        else if (prompt.StartsWith("/remember ", StringComparison.OrdinalIgnoreCase))
         {
             string memory = prompt[10..].Trim();
             reply = memory.Length == 0
