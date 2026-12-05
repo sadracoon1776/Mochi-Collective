@@ -183,6 +183,15 @@ internal sealed class MochiForm : Form
                     body TEXT NOT NULL UNIQUE CHECK (length(trim(body)) > 0),
                     created_utc TEXT NOT NULL
                 );
+                CREATE TABLE IF NOT EXISTS goals (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    title TEXT NOT NULL CHECK (length(trim(title)) > 0),
+                    status TEXT NOT NULL DEFAULT 'active'
+                        CHECK (status IN ('active', 'paused', 'completed')),
+                    created_utc TEXT NOT NULL,
+                    updated_utc TEXT NOT NULL,
+                    completed_utc TEXT
+                );
                 """;
             command.ExecuteNonQuery();
 
@@ -261,6 +270,132 @@ internal sealed class MochiForm : Form
         return memories;
     }
 
+    private void SaveGoal(string title)
+    {
+        using var connection = OpenDatabase();
+        using var command = connection.CreateCommand();
+        command.CommandText = """
+            INSERT INTO goals (title, status, created_utc, updated_utc)
+            VALUES ($title, 'active', $now, $now);
+            """;
+        command.Parameters.AddWithValue("$title", title);
+        command.Parameters.AddWithValue("$now", UtcNow());
+        command.ExecuteNonQuery();
+    }
+
+    private List<(long Id, string Title, string Status)> LoadGoals()
+    {
+        var goals = new List<(long Id, string Title, string Status)>();
+        using var connection = OpenDatabase();
+        using var command = connection.CreateCommand();
+        command.CommandText = "SELECT id, title, status FROM goals ORDER BY CASE status WHEN 'active' THEN 0 WHEN 'paused' THEN 1 ELSE 2 END, id;";
+        using var reader = command.ExecuteReader();
+        while (reader.Read())
+            goals.Add((reader.GetInt64(0), reader.GetString(1), reader.GetString(2)));
+        return goals;
+    }
+
+    private bool ChangeGoalStatus(long id, string status)
+    {
+        using var connection = OpenDatabase();
+        using var command = connection.CreateCommand();
+        command.CommandText = """
+            UPDATE goals
+            SET status = $status,
+                updated_utc = $now,
+                completed_utc = CASE WHEN $status = 'completed' THEN $now ELSE NULL END
+            WHERE id = $id
+              AND status <> 'completed'
+              AND (
+                    $status = 'completed'
+                    OR ($status = 'paused' AND status = 'active')
+                    OR ($status = 'active' AND status = 'paused')
+              );
+            """;
+        command.Parameters.AddWithValue("$status", status);
+        command.Parameters.AddWithValue("$now", UtcNow());
+        command.Parameters.AddWithValue("$id", id);
+        return command.ExecuteNonQuery() == 1;
+    }
+
+    private bool TryHandleLocalCommand(string prompt)
+    {
+        string? reply = null;
+
+        if (prompt.StartsWith("/remember ", StringComparison.OrdinalIgnoreCase))
+        {
+            string memory = prompt[10..].Trim();
+            reply = memory.Length == 0
+                ? "Usage: /remember followed by the fact to retain."
+                : SaveMemoryAndReply(memory);
+        }
+        else if (string.Equals(prompt, "/memories", StringComparison.OrdinalIgnoreCase))
+        {
+            var memories = LoadMemories();
+            reply = memories.Count == 0
+                ? "No long-term memories saved yet. Use /remember followed by a fact."
+                : "Saved long-term memories:\n" + string.Join("\n", memories.Select((m, i) => $"{i + 1}. {m}"));
+        }
+        else if (prompt.StartsWith("/goal ", StringComparison.OrdinalIgnoreCase))
+        {
+            string title = prompt[6..].Trim();
+            if (title.Length == 0) reply = "Usage: /goal followed by a goal description.";
+            else if (title.Length > 500) reply = "Goal descriptions must be 500 characters or fewer.";
+            else
+            {
+                SaveGoal(title);
+                reply = "Goal added and marked active: " + title;
+            }
+        }
+        else if (string.Equals(prompt, "/goals", StringComparison.OrdinalIgnoreCase))
+        {
+            var goals = LoadGoals();
+            reply = goals.Count == 0
+                ? "No goals yet. Add one with /goal followed by a description."
+                : "Your goals:\n" + string.Join("\n", goals.Select(g => $"#{g.Id} [{g.Status.ToUpperInvariant()}] {g.Title}"));
+        }
+        else if (TryParseGoalCommand(prompt, "/done ", out long doneId))
+        {
+            reply = ChangeGoalStatus(doneId, "completed")
+                ? $"Goal #{doneId} marked completed."
+                : $"Goal #{doneId} was not found, or is already completed.";
+        }
+        else if (TryParseGoalCommand(prompt, "/pause ", out long pauseId))
+        {
+            reply = ChangeGoalStatus(pauseId, "paused")
+                ? $"Goal #{pauseId} paused."
+                : $"Goal #{pauseId} was not found, is not active, or is already completed.";
+        }
+        else if (TryParseGoalCommand(prompt, "/resume ", out long resumeId))
+        {
+            reply = ChangeGoalStatus(resumeId, "active")
+                ? $"Goal #{resumeId} resumed."
+                : $"Goal #{resumeId} was not found, is not paused, or is already completed.";
+        }
+
+        if (reply is null) return false;
+        SaveMessage("YOU", prompt);
+        SaveMessage("MOCHI", reply);
+        RefreshMessages();
+        _statusLabel.Text = "LOCAL COMMAND · Saved on this PC";
+        _statusLabel.ForeColor = Color.LightGreen;
+        return true;
+    }
+
+    private string SaveMemoryAndReply(string memory)
+    {
+        SaveMemory(memory);
+        return "Saved to long-term memory.";
+    }
+
+    private static bool TryParseGoalCommand(string prompt, string prefix, out long id)
+    {
+        id = 0;
+        return prompt.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)
+            && long.TryParse(prompt[prefix.Length..].Trim(), NumberStyles.None, CultureInfo.InvariantCulture, out id)
+            && id > 0;
+    }
+
     private string BuildSystemPrompt()
     {
         var memories = LoadMemories();
@@ -299,6 +434,25 @@ internal sealed class MochiForm : Form
         string prompt = _messageInput.Text.Trim();
         if (!_databaseReady || _sending || prompt.Length == 0) return;
 
+        try
+        {
+            if (TryHandleLocalCommand(prompt))
+            {
+                _messageInput.Clear();
+                _messageInput.Focus();
+                return;
+            }
+        }
+        catch (Exception ex)
+        {
+            SaveMessage("YOU", prompt);
+            SaveMessage("SYSTEM", $"Local command failed: {ex.Message}");
+            RefreshMessages();
+            _statusLabel.Text = "LOCAL COMMAND ERROR · Check database status";
+            _statusLabel.ForeColor = Color.Salmon;
+            return;
+        }
+
         bool openAi = _providerInput.SelectedItem?.ToString() == "OpenAI";
         string model = _modelInput.Text.Trim();
         string apiKey = _apiKeyInput.Text.Trim();
@@ -325,31 +479,6 @@ internal sealed class MochiForm : Form
             SaveMessage("YOU", prompt);
             _messageInput.Clear();
             RefreshMessages();
-
-            if (prompt.StartsWith("/remember ", StringComparison.OrdinalIgnoreCase))
-            {
-                string memory = prompt[10..].Trim();
-                if (memory.Length == 0) throw new InvalidOperationException("Type /remember followed by the fact you want Mochi to retain.");
-                SaveMemory(memory);
-                SaveMessage("MOCHI", "Saved to long-term memory.");
-                RefreshMessages();
-                _statusLabel.Text = "MEMORY UPDATED · Saved locally on this PC";
-                _statusLabel.ForeColor = Color.LightGreen;
-                return;
-            }
-
-            if (string.Equals(prompt, "/memories", StringComparison.OrdinalIgnoreCase))
-            {
-                var saved = LoadMemories();
-                string listing = saved.Count == 0
-                    ? "No long-term memories saved yet. Use /remember followed by a fact."
-                    : "Saved long-term memories:\n" + string.Join("\n", saved.Select((m, i) => $"{i + 1}. {m}"));
-                SaveMessage("MOCHI", listing);
-                RefreshMessages();
-                _statusLabel.Text = $"MEMORY ONLINE · {saved.Count} saved item(s)";
-                _statusLabel.ForeColor = Color.LightGreen;
-                return;
-            }
 
             var history = LoadConversation();
             string answer = openAi
