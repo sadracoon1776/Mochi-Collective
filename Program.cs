@@ -202,6 +202,12 @@ internal sealed class MochiForm : Form
                     created_utc TEXT NOT NULL,
                     completed_utc TEXT
                 );
+                CREATE TABLE IF NOT EXISTS activity_log (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    event TEXT NOT NULL CHECK (length(trim(event)) > 0),
+                    details TEXT NOT NULL,
+                    created_utc TEXT NOT NULL
+                );
                 """;
             command.ExecuteNonQuery();
 
@@ -280,6 +286,39 @@ internal sealed class MochiForm : Form
         return memories;
     }
 
+    private void RecordActivity(string eventName, string details)
+    {
+        using var connection = OpenDatabase();
+        using var command = connection.CreateCommand();
+        command.CommandText = """
+            INSERT INTO activity_log (event, details, created_utc)
+            VALUES ($event, $details, $now);
+            """;
+        command.Parameters.AddWithValue("$event", eventName);
+        command.Parameters.AddWithValue("$details", details);
+        command.Parameters.AddWithValue("$now", UtcNow());
+        command.ExecuteNonQuery();
+    }
+
+    private List<string> LoadActivity(int limit)
+    {
+        var entries = new List<string>();
+        using var connection = OpenDatabase();
+        using var command = connection.CreateCommand();
+        command.CommandText = """
+            SELECT id, event, details, created_utc
+            FROM activity_log ORDER BY id DESC LIMIT $limit;
+            """;
+        command.Parameters.AddWithValue("$limit", limit);
+        using var reader = command.ExecuteReader();
+        while (reader.Read())
+        {
+            var time = DateTimeOffset.Parse(reader.GetString(3), CultureInfo.InvariantCulture, DateTimeStyles.None).ToLocalTime();
+            entries.Add($"#{reader.GetInt64(0)} · {time:yyyy-MM-dd HH:mm:ss} · {reader.GetString(1)} · {reader.GetString(2)}");
+        }
+        return entries;
+    }
+
     private void SaveGoal(string title)
     {
         using var connection = OpenDatabase();
@@ -287,10 +326,12 @@ internal sealed class MochiForm : Form
         command.CommandText = """
             INSERT INTO goals (title, status, created_utc, updated_utc)
             VALUES ($title, 'active', $now, $now);
+            SELECT last_insert_rowid();
             """;
         command.Parameters.AddWithValue("$title", title);
         command.Parameters.AddWithValue("$now", UtcNow());
-        command.ExecuteNonQuery();
+        long id = (long)command.ExecuteScalar()!;
+        RecordActivity("GOAL_CREATED", $"Goal #{id}: {title}");
     }
 
     private List<(long Id, string Title, string Status)> LoadGoals()
@@ -326,6 +367,14 @@ internal sealed class MochiForm : Form
             command.Parameters.AddWithValue("$title", title);
             command.Parameters.AddWithValue("$now", UtcNow());
             command.ExecuteNonQuery();
+        }
+        using (var log = connection.CreateCommand())
+        {
+            log.Transaction = transaction;
+            log.CommandText = "INSERT INTO activity_log (event, details, created_utc) VALUES ('PLAN_APPROVED', $details, $now);";
+            log.Parameters.AddWithValue("$details", $"Saved {titles.Count} planned tasks to goal #{goalId}.");
+            log.Parameters.AddWithValue("$now", UtcNow());
+            log.ExecuteNonQuery();
         }
         transaction.Commit();
         return true;
@@ -399,7 +448,9 @@ internal sealed class MochiForm : Form
         command.Parameters.AddWithValue("$goalId", goalId);
         command.Parameters.AddWithValue("$title", title);
         command.Parameters.AddWithValue("$now", UtcNow());
-        return command.ExecuteNonQuery() == 1;
+        bool saved = command.ExecuteNonQuery() == 1;
+        if (saved) RecordActivity("TASK_CREATED", $"Added task to goal #{goalId}: {title}");
+        return saved;
     }
 
     private List<(long Id, long GoalId, string Title, string Status)> LoadTasks(long? goalId = null)
@@ -430,7 +481,9 @@ internal sealed class MochiForm : Form
             """;
         command.Parameters.AddWithValue("$now", UtcNow());
         command.Parameters.AddWithValue("$id", id);
-        return command.ExecuteNonQuery() == 1;
+        bool completed = command.ExecuteNonQuery() == 1;
+        if (completed) RecordActivity("TASK_COMPLETED", $"Task #{id} marked completed.");
+        return completed;
     }
 
     private bool ChangeGoalStatus(long id, string status)
@@ -453,7 +506,9 @@ internal sealed class MochiForm : Form
         command.Parameters.AddWithValue("$status", status);
         command.Parameters.AddWithValue("$now", UtcNow());
         command.Parameters.AddWithValue("$id", id);
-        return command.ExecuteNonQuery() == 1;
+        bool changed = command.ExecuteNonQuery() == 1;
+        if (changed) RecordActivity("GOAL_" + status.ToUpperInvariant(), $"Goal #{id} status changed to {status}.");
+        return changed;
     }
 
     private bool TryHandleLocalCommand(string prompt)
@@ -486,6 +541,22 @@ internal sealed class MochiForm : Form
             reply = memory.Length == 0
                 ? "Usage: /remember followed by the fact to retain."
                 : SaveMemoryAndReply(memory);
+        }
+        else if (prompt.Equals("/activity", StringComparison.OrdinalIgnoreCase)
+            || prompt.StartsWith("/activity ", StringComparison.OrdinalIgnoreCase))
+        {
+            int limit = 20;
+            if (prompt.Length > 9
+                && (!int.TryParse(prompt[10..].Trim(), NumberStyles.None, CultureInfo.InvariantCulture, out limit)
+                    || limit < 1 || limit > 100))
+                reply = "Usage: /activity or /activity 1-100";
+            else
+            {
+                var entries = LoadActivity(limit);
+                reply = entries.Count == 0
+                    ? "No recorded Mochi activity yet."
+                    : "Recent activity (newest first):\n" + string.Join("\n", entries);
+            }
         }
         else if (string.Equals(prompt, "/memories", StringComparison.OrdinalIgnoreCase))
         {
