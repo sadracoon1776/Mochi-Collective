@@ -16,6 +16,51 @@ from .core import AgentAdapter, LessonLedger
 from .rehab_workspace import RehabilitationWorkspace, _hash_file, _tree_digest, _safe_relative, _event
 
 
+def _make_code_nudges(suggestions: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Turn static review suggestions into small, non-executing repair nudges."""
+    nudges = []
+    seen = set()
+    for item in suggestions:
+        path = item.get("path")
+        signal = item.get("signal")
+        if not isinstance(path, str) or not path.strip() or not isinstance(signal, str) or not signal.strip():
+            continue
+        key = (path, signal)
+        if key in seen:
+            continue
+        seen.add(key)
+        action = item.get("suggested_action")
+        if not isinstance(action, str) or not action.strip():
+            action = "Review the finding and document intended behavior before changing code."
+        nudges.append({
+            "nudge_id": f"nudge-{len(nudges) + 1:03d}",
+            "path": path,
+            "line": item.get("line"),
+            "signal": signal,
+            "direction": action,
+            "smallest_next_step": "Inspect the exact code path and describe the intended behavior before editing.",
+            "suggested_sequence": [
+                "understand_the_existing_behavior",
+                "propose_one_narrow_change",
+                "review_the_diff_against_the_original",
+                "run_targeted_regression_and_negative_tests",
+                "review_identity_and_boundaries",
+            ],
+            "preserve": [
+                "personality",
+                "interaction_profile",
+                "values",
+                "beliefs",
+                "personal_boundaries",
+                "unrelated_working_behavior",
+            ],
+            "status": "nudge_only_no_code_changed",
+            "execution": "not_executed",
+            "approval": "separate_explicit_operator_review_required_before_candidate_testing",
+        })
+    return nudges
+
+
 class RehabilitationPipeline:
     def __init__(
         self,
@@ -133,6 +178,30 @@ class RehabilitationPipeline:
         comparison["review_status"] = "unchanged" if comparison["unchanged"] else "review_required"
         artifact = self._attach(manifest["case_id"], "identity_comparison", comparison)
         return {"comparison": comparison, "case_artifact": artifact}
+
+    def build_nudge_plan(self, workspace_id: str, *, operator_authorized: bool) -> dict[str, Any]:
+        """Create gentle, incremental code guidance without editing candidate files."""
+        if not operator_authorized:
+            raise PermissionError("Operator authorization is required to create a code nudge plan.")
+        manifest, _ = self.workspace._load(workspace_id)
+        if not manifest.get("inspections"):
+            raise ValueError("Run static inspection before creating code nudges.")
+        latest = manifest["inspections"][-1]
+        nudges = _make_code_nudges(latest.get("repair_suggestions", []))
+        case = self._case(manifest["case_id"])
+        plan = {
+            "nudge_plan_id": "nudge-plan-" + digest(canonical(nudges))[:12],
+            "workspace_id": workspace_id,
+            "case_id": manifest["case_id"],
+            "created_at": datetime.now(timezone.utc).isoformat(),
+            "source_tree_sha256": _tree_digest(manifest["files"], "original_sha256"),
+            "identity_baseline_sha256": case.get("identity_snapshot_hash"),
+            "nudge_count": len(nudges),
+            "nudges": nudges,
+            "policy": "guidance_only; no source is edited, no candidate is generated or executed, and each later change requires separate review and approval",
+        }
+        artifact = self._attach(manifest["case_id"], "code_nudge_plan", plan)
+        return {"plan": plan, "case_artifact": artifact}
 
     def build_repair_plan(self, workspace_id: str, *, operator_authorized: bool) -> dict[str, Any]:
         if not operator_authorized:
