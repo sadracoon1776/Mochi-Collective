@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+from datetime import datetime, timezone
 from typing import Any
 from uuid import uuid4
 
@@ -59,7 +60,7 @@ class AgentTaskPlanner:
         if not isinstance(steps, list) or not 1 <= len(steps) <= MAX_PLAN_STEPS:
             raise ValueError(f"A plan requires 1–{MAX_PLAN_STEPS} steps.")
         cleaned = [_text(step, "Step title", MAX_TITLE_CHARS) for step in steps]
-        now = __import__("datetime").datetime.now(__import__("datetime").timezone.utc).isoformat()
+        now = datetime.now(timezone.utc).isoformat()
         plan = {
             "plan_id": uuid4().hex,
             "title": title,
