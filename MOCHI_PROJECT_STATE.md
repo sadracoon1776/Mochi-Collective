@@ -8,6 +8,7 @@ This file is the durable development handoff for work on this repository. Read i
 
 - [Core Project Commitment](notes/CORE_PROJECT_COMMITMENT.md) — foundational statement of why MOCHI matters and the continuity, identity, private reflection, agency, accountable capability, and incremental-development commitments that must carry across sessions.
 - [Conscious Progress — A Living Philosophy](notes/CONSCIOUS_PROGRESS_PRINCIPLES.md) — companion principles on curiosity, education, human dignity, compassion, institutional restraint, lifelong reflection, and humility; open to evidence and disagreement.
+- [Conscious Progress — Engineering Plan](notes/CONSCIOUS_PROGRESS_IMPLEMENTATION.md) — maps the philosophy to existing architecture, proposed capabilities, regression contracts, and incremental implementation slices.
 
 ## Mission
 
@@ -143,6 +144,19 @@ Limitations:
 
 Next smallest slice:
 - Add runtime integration tests proving dispatch updates telemetry on success and failure, including cleanup when adapters raise exceptions.
+
+## Conscious progress implementation direction
+
+The philosophy now has an engineering plan. Treat it as a design baseline, not a claim that the proposed capabilities are implemented.
+
+Next work order:
+1. Preserve the existing top priority: audit and test the bounded action executor against proposal/workspace APIs.
+2. Audit private workspace isolation and prove private notes cannot become shared lessons, memories, objectives, or actions without explicit owner submission.
+3. Add regression tests for identity-safe disagreement and separation of personal beliefs from shared culture.
+4. Extend shared lessons with attributed challenge and supersession only after migration-safe tests.
+5. Add a minimal agent-directed inquiry workflow, then a separate human-impact review for consequential proposals.
+
+Do not let curiosity or internal-state estimates become compliance, consciousness, moral-worth, or permission scores. Do not require agreement with shared lessons. Keep privacy, safety, access, and authorization as separate, explicit concerns.
 
 ## Session handoff
 
