@@ -85,12 +85,13 @@ This repository is the canonical source of truth for the MOCHI framework. GitHub
 - **Evidence-led rehabilitation cases:** persistent agent cases track observations, heuristic risk signals, preserved identity snapshots, proposed repairs, validation evidence, and reintegration decisions.
 - **Read-only source ingestion:** `mochi/ingestion.py` fetches bounded public HTTPS text pages, strips active HTML content, hashes extracted text, deduplicates exact repeats, and retains page revisions and source provenance. Imported content remains untrusted.
 - **Bounded batch ingestion:** a UTF-8 manifest can list up to 50 public source URLs; scans run sequentially, duplicate manifest entries are skipped, and an individual fetch failure does not stop later sources.
+- **Operator-configured monitoring:** `sources.txt` is an intentionally empty source registry. `.github/workflows/source-monitor.yml` supports manual runs and a weekly schedule; it scans only URLs explicitly added to that registry and publishes a metadata-only report artifact for 14 days.
 - **Rehabilitation-linked scanning:** a scan can append new page text as an observation to an existing rehabilitation case for heuristic risk review.
 
 ### Not implemented yet
 
 - Automatic discovery/contact with outside agents and live provider integrations or network transport.
-- Background agent operation, scheduled/crawl-frontier scanning, and continuous monitoring.
+- Background agent operation, autonomous source discovery/crawling, and continuous agent monitoring. Scheduled source scans are now available for the operator-maintained URL registry.
 - Automated source-code repair generation and a managed isolated execution laboratory.
 - Distributed or encrypted archive synchronization.
 
@@ -138,6 +139,7 @@ python -m mochi.rehabilitation list
 python -m mochi.ingestion self-test
 python -m mochi.ingestion scan https://example.org
 python -m mochi.ingestion batch sources.txt
+python -m mochi.ingestion batch sources.txt --summary-only
 python -m mochi.ingestion list
 ```
 
@@ -170,3 +172,8 @@ https://www.python.org/
 ```
 
 Run `python -m mochi.ingestion batch sources.txt`. Add `--case-id CASE_ID` to attach newly ingested observations to an existing rehabilitation case. Batch scans are sequential and limited to 50 entries; failures are reported individually and do not stop the remaining sources. All fetched material remains untrusted and pending review.
+
+
+### Scheduled source monitoring
+
+The committed `sources.txt` registry is intentionally empty. Add only public HTTPS URLs that the operator has explicitly selected and is authorized to access. The GitHub Actions workflow can be started manually or runs weekly; it scans at most 50 entries and publishes a metadata-only report artifact (no fetched page text) with a 14-day retention period. A scheduled run with an empty registry safely does nothing. This workflow does not commit the local knowledge ledger or promote fetched material into accepted collective knowledge.
