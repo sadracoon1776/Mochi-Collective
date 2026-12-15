@@ -26,7 +26,7 @@ MAX_FILES = 2000
 MAX_FILE_BYTES = 2_000_000
 MAX_TOTAL_BYTES = 50_000_000
 MAX_OUTPUT = 200_000
-SKIP_DIRS = {".git", ".hg", ".svn", ".venv", "venv", "__pycache__", "node_modules"}
+SKIP_DIRS = {".git", ".hg", ".svn", ".venv", "venv", "__pycache__", "node_modules", ".ssh", ".aws", ".azure", ".gnupg"}
 SKIP_NAMES = {
     ".env", ".env.local", ".env.production", "id_rsa", "id_ed25519",
     "credentials", "secrets.json", "token.json",
@@ -143,7 +143,10 @@ class RehabilitationWorkspace:
     ) -> dict[str, Any]:
         if not operator_authorized:
             raise PermissionError("Explicit operator authorization is required to stage source.")
-        source = source.expanduser().resolve(strict=True)
+        source = source.expanduser()
+        if source.is_symlink():
+            raise ValueError("Source path itself must not be a symlink.")
+        source = source.resolve(strict=True)
         entries = _scan_tree(source)
         self.root.mkdir(parents=True, exist_ok=True)
         if self.root == source or source in self.root.parents or self.root in source.parents:
@@ -284,6 +287,13 @@ class RehabilitationWorkspace:
             raise ValueError("Only the configured Python test image is permitted.")
         manifest, folder = self._load(workspace_id)
         candidate = (folder / "candidate").resolve()
+        for record in manifest["files"]:
+            relative = _safe_relative(record["path"])
+            candidate_file = candidate / Path(*relative.parts)
+            if not candidate_file.is_file() or candidate_file.is_symlink():
+                raise ValueError("Candidate file missing or unsafe: " + record["path"])
+            if _hash_file(candidate_file) != record["candidate_sha256"]:
+                raise ValueError("Candidate hash mismatch; review and record the edit first: " + record["path"])
         command = [
             "docker", "run", "--rm", "--network", "none", "--read-only",
             "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
@@ -306,7 +316,9 @@ class RehabilitationWorkspace:
             error = None
         except subprocess.TimeoutExpired as exc:
             passed, returncode, error = False, None, "timeout"
-            output = ((exc.stdout or "") + "\n" + (exc.stderr or ""))[:MAX_OUTPUT]
+            stdout = exc.stdout.decode("utf-8", "replace") if isinstance(exc.stdout, bytes) else (exc.stdout or "")
+            stderr = exc.stderr.decode("utf-8", "replace") if isinstance(exc.stderr, bytes) else (exc.stderr or "")
+            output = (stdout + "\n" + stderr)[:MAX_OUTPUT]
         except FileNotFoundError:
             passed, returncode, error, output = False, None, "docker_not_installed", ""
         report = {
