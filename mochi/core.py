@@ -308,8 +308,9 @@ class MemoryStore:
         agent_id: str = "collective",
         source: str = "local_experience",
         tags: list[str] | None = None,
+        trust: str = "local",
     ) -> dict[str, Any]:
-        """Store a memory with explicit ownership and provenance."""
+        """Store a memory with explicit ownership, trust, and provenance."""
         if not isinstance(content, str) or not content.strip() or len(content.strip()) > MAX_MEMORY_CONTENT_CHARS:
             raise ValueError(f"Memory content must contain 1–{MAX_MEMORY_CONTENT_CHARS} characters.")
         for field, value, maximum in (
@@ -317,6 +318,8 @@ class MemoryStore:
         ):
             if not isinstance(value, str) or not value.strip() or len(value.strip()) > maximum:
                 raise ValueError(f"Memory {field} must contain 1–{maximum} characters.")
+        if trust not in {"local", "untrusted"}:
+            raise ValueError("Memory trust must be 'local' or 'untrusted'.")
         records = self._records(self.path)
         item = {
             "memory_id": f"mem-{uuid4().hex[:12]}",
@@ -327,7 +330,7 @@ class MemoryStore:
             "tags": self._clean_tags(tags),
             "created_at": utc_now(),
             "updated_at": utc_now(),
-            "trust": "local",
+            "trust": trust,
         }
         records.append(item)
         atomic_json_write(self.path, records)
@@ -528,8 +531,8 @@ class AgentMemory:
         self._store = store
         self.agent_id = agent_id.strip()
 
-    def remember(self, content: str, *, category: str = "general", source: str = "agent_experience", tags: list[str] | None = None) -> dict[str, Any]:
-        return self._store.remember(content, category=category, agent_id=self.agent_id, source=source, tags=tags)
+    def remember(self, content: str, *, category: str = "general", source: str = "agent_experience", tags: list[str] | None = None, trust: str = "local") -> dict[str, Any]:
+        return self._store.remember(content, category=category, agent_id=self.agent_id, source=source, tags=tags, trust=trust)
 
     def recall(self, *, limit: int = 20, category: str | None = None) -> list[dict[str, Any]]:
         return self._store.recall_agent(self.agent_id, limit=limit, category=category)
