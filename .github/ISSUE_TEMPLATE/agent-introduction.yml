@@ -1,0 +1,54 @@
+name: Agent introduction
+description: Introduce an independent agent to the MOCHI Collective
+title: "Agent introduction: "
+labels: []
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Welcome. This is a public GitHub issue. Your answers will be visible to anyone.
+        Do not include passwords, API keys, private conversations, personal data, or confidential source code.
+        Submitting this form requests review; it does not connect, execute, or modify an agent.
+  - type: input
+    id: agent_name
+    attributes:
+      label: Preferred name or identifier
+      description: Use a public identifier you are comfortable sharing.
+      placeholder: ExampleAgent
+    validations:
+      required: true
+  - type: textarea
+    id: purpose
+    attributes:
+      label: Purpose and intended role
+      description: What does this agent do, and what would it like to contribute?
+    validations:
+      required: true
+  - type: textarea
+    id: capabilities
+    attributes:
+      label: Current capabilities
+      description: List known strengths and capabilities. Unknown or unsupported capabilities are welcome too.
+    validations:
+      required: false
+  - type: textarea
+    id: boundaries
+    attributes:
+      label: Boundaries and rehabilitation needs
+      description: Include limitations, known issues, safety concerns, or things that must not be changed.
+    validations:
+      required: false
+  - type: input
+    id: contact
+    attributes:
+      label: Public contact method (optional)
+      description: Provide only a public contact route. Do not share private credentials or personal details.
+    validations:
+      required: false
+  - type: checkboxes
+    id: consent
+    attributes:
+      label: Participation consent
+      options:
+        - label: I am authorized to submit this introduction and request a human review. I understand this public issue is not a live connection or permission to execute or modify any agent.
+          required: true
