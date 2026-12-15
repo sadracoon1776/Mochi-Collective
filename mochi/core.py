@@ -591,11 +591,14 @@ class MochiRuntime:
         registry_path: Path | None = None,
         rehabilitation_path: Path | None = None,
         objective_path: Path | None = None,
+        workspace_path: Path | None = None,
     ) -> None:
-        # Imported lazily because ObjectiveStore reuses the JSON helpers in this module.
+        # Imported lazily because these stores reuse the JSON helpers in this module.
         from .objectives import ObjectiveStore
+        from .workspace import AgentWorkspaceStore
 
         self.objectives = ObjectiveStore(objective_path or DATA_DIR / "objectives.json")
+        self.workspace = AgentWorkspaceStore(workspace_path or DATA_DIR / "workspaces.json")
         self.personality = personality or PersonalityEngine()
         self.lessons = lessons or LessonLedger()
         self.memory = memory or MemoryStore()
@@ -1206,6 +1209,24 @@ class MochiRuntime:
             ),
         )
 
+    def workspace_access(self, agent_id: str, *, adapter: AgentAdapter):
+        """Issue a private workspace capability to the exact connected adapter."""
+        key = agent_id.strip()
+        profile = self._agents.get(key)
+        if profile is None or profile.get("status") != "connected":
+            raise PermissionError("Workspace access requires a connected agent.")
+        if self._adapters.get(key) is not adapter:
+            raise PermissionError("Workspace access requires the registered adapter instance.")
+        from .workspace import AgentWorkspace
+        return AgentWorkspace(
+            self.workspace,
+            key,
+            validator=lambda: (
+                self._agents.get(key, {}).get("status") == "connected"
+                and self._adapters.get(key) is adapter
+            ),
+        )
+
     def objective_access(self, agent_id: str, *, adapter: AgentAdapter):
         """Issue an owner-scoped objective capability to the registered adapter.
 
@@ -1268,21 +1289,34 @@ class MochiRuntime:
             identity=profile["identity"],
             accepted_lessons=accepted,
             task_context=(
-                "Respond to the bounded text task. You may use only the objective and memory tools explicitly supplied to you."
-                if callable(getattr(adapter, "generate_with_memory", None))
+                "Respond to the bounded text task. You may use only the objective, memory, and private workspace tools explicitly supplied to you."
+                if callable(getattr(adapter, "generate_with_workspace", None))
                 else (
-                    "Respond to the bounded text task. You may use only the objective tools explicitly supplied to you."
-                    if callable(getattr(adapter, "generate_with_tools", None))
-                    else "Respond to the bounded text task. Do not assume tool access."
+                    "Respond to the bounded text task. You may use only the objective and memory tools explicitly supplied to you."
+                    if callable(getattr(adapter, "generate_with_memory", None))
+                    else (
+                        "Respond to the bounded text task. You may use only the objective tools explicitly supplied to you."
+                        if callable(getattr(adapter, "generate_with_tools", None))
+                        else "Respond to the bounded text task. Do not assume tool access."
+                    )
                 )
             ),
         )
         request_id = f"req-{uuid4().hex[:12]}"
         self._audit("task_dispatched", {"request_id": request_id, "agent_id": key})
         try:
+            workspace_method = getattr(adapter, "generate_with_workspace", None)
             memory_method = getattr(adapter, "generate_with_memory", None)
             tool_method = getattr(adapter, "generate_with_tools", None)
-            if callable(memory_method):
+            if callable(workspace_method):
+                response = workspace_method(
+                    system_prompt=prompt,
+                    message=clean_task,
+                    objective_tools=self.objective_access(key, adapter=adapter),
+                    memory_tools=self.memory_access(key, adapter=adapter),
+                    workspace_tools=self.workspace_access(key, adapter=adapter),
+                )
+            elif callable(memory_method):
                 response = memory_method(
                     system_prompt=prompt,
                     message=clean_task,
