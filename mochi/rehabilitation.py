@@ -315,12 +315,40 @@ def self_test() -> None:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="MOCHI evidence-led rehabilitation case ledger")
-    parser.add_argument("command", choices=["self-test", "list"], help="Operation to run")
+    commands = parser.add_subparsers(dest="command", required=True)
+    commands.add_parser("self-test", help="Run ledger self-tests")
+    commands.add_parser("list", help="List rehabilitation cases")
+    open_cmd = commands.add_parser("open", help="Open a rehabilitation case")
+    open_cmd.add_argument("--agent-id", required=True)
+    open_cmd.add_argument("--source", required=True)
+    transition_cmd = commands.add_parser("transition", help="Record an authorized case-state transition")
+    transition_cmd.add_argument("--case-id", required=True)
+    transition_cmd.add_argument("--target", choices=sorted(STATES), required=True)
+    transition_cmd.add_argument("--evidence", required=True)
+    transition_cmd.add_argument("--operator-authorized", action="store_true")
+    transition_cmd.add_argument("--isolation-attested", action="store_true")
+    observe_cmd = commands.add_parser("observe", help="Attach an observation from a UTF-8 text file")
+    observe_cmd.add_argument("--case-id", required=True)
+    observe_cmd.add_argument("--file", type=Path, required=True)
+    observe_cmd.add_argument("--source", required=True)
     args = parser.parse_args()
+    manager = RehabilitationManager()
     if args.command == "self-test":
         self_test()
         return 0
-    print(json.dumps(RehabilitationManager().list_cases(), indent=2, ensure_ascii=False))
+    if args.command == "list":
+        print(json.dumps(manager.list_cases(), indent=2, ensure_ascii=False))
+    elif args.command == "open":
+        print(json.dumps(manager.open_case(args.agent_id, source=args.source), indent=2, ensure_ascii=False))
+    elif args.command == "observe":
+        result = manager.observe(args.case_id, args.file.read_text(encoding="utf-8"), source=args.source)
+        print(json.dumps(result, indent=2, ensure_ascii=False))
+    else:
+        result = manager.transition(
+            args.case_id, args.target, operator_authorized=args.operator_authorized,
+            evidence=args.evidence, isolation_attested=args.isolation_attested,
+        )
+        print(json.dumps(result, indent=2, ensure_ascii=False))
     return 0
 
 
