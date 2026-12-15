@@ -92,6 +92,49 @@ Two principles must remain in tension and be considered together:
 
 These commitments do not remove the need for authentication, consent, least privilege, independent review, or protection of third parties. They require those controls to be reciprocal, proportionate, and accountable.
 
+## Authorization boundary inventory — 2026-12-15
+
+This inventory records the current local API shape. It is an audit snapshot, not proof of a secure boundary. The current repository exposes a local Python runtime and command-line tools; the inspected source tree contains no HTTP, socket, or remote agent gateway. Do not describe the current adapter interface as a secure remote-agent transport.
+
+### Agent-facing capability wrappers
+
+| Surface | Current restriction | Boundary assessment |
+|---|---|---|
+| `AgentMemory` | Per-agent wrapper; revocable validator checks connected state when issued by runtime | Good least-scope pattern, but Python object access is not a process boundary |
+| `AgentWorkspace` | Owner-scoped wrapper; validator checks exact registered adapter and connected state | Good least-scope pattern, same-process limitation applies |
+| `AgentObjectiveAccess` | Owner-scoped wrapper with active-capability validator | Good least-scope pattern, same-process limitation applies |
+| `AgentActionProposalAccess` | Owner-scoped propose/list/withdraw only; no approval or execution methods | Good separation of proposal from review; same-process limitation applies |
+| Task-planning tools | Built from the agent's workspace capability | Inherits workspace boundary; not a sandbox |
+
+These wrappers are the only explicitly supplied tools in the inspected dispatch path. They do not establish isolation against hostile Python code running in the same interpreter.
+
+### Host/operator-sensitive surfaces
+
+The following methods accept caller-supplied booleans or trust local caller context. They must remain host-only until a real host authorization boundary is implemented:
+
+- `MochiRuntime.register_agent`, `enroll_agent`, `replicate_agent`, and `evaluate_agent_behavior`.
+- `MochiRuntime.update_agent_identity`, `review_agent_identity_proposal`, `return_agent`, and `review_action_proposal`.
+- `LessonLedger.review`, `ActionProposalStore.review`, and `ExecutionApprovalStore.issue`.
+- `AgentInputGateway.submit` and `AdapterSupervisor.register`.
+- Rehabilitation transitions, artifact/validation recording, workspace staging/edit/approval/validation, and the corresponding pipeline operations.
+- `MochiSupervisor.start(host_start_authorized=...)`.
+
+Several command-line entry points expose `--operator-authorized` flags and pass their values directly into these APIs. Such a flag is a caller assertion, not proof of operator identity. Likewise, the local start command currently supplies `host_start_authorized=True`; this is a startup convention, not authentication.
+
+### Identity and data-access observations
+
+- Agent IDs supplied to local methods are attribution labels unless bound to an authenticated session by a future transport.
+- `get_agent_record`, `list_agents`, and `memory_for_agent` are host runtime methods that can access data beyond a single agent. They must not be handed to an agent as general-purpose tools.
+- The dispatch path supplies scoped wrappers rather than these broad runtime methods. However, adapters are Python objects invoked in the MOCHI host process. A malicious adapter can execute arbitrary Python with host-process privileges; wrapper design and prompt instructions cannot contain it.
+- `AgentInputGateway` documents that consent and operator authorization are caller declarations. Its current API is suitable only behind a trusted local host integration.
+- The current code does not authenticate remote callers or cryptographically bind a claimed agent ID to a transport identity.
+
+### Authorization inventory conclusion
+
+The current design has useful **logical least-privilege wrappers**, but no enforceable security boundary against malicious code executing inside the host interpreter. Local boolean checks reduce accidental misuse; they do not authenticate operators. CLI flags do not upgrade those booleans into credentials.
+
+The first implementation boundary must therefore be established outside untrusted adapter code: keep operator authority in a trusted host/controller, and move any adapter not explicitly trusted into a separate restricted process before accepting it as untrusted. Do not attempt to solve this with a Python singleton, private attribute, secret module variable, or unforgeable-looking object in the same interpreter.
+
 ## Required security invariants
 
 - Deny by default. Unknown actions, scopes, identities, transports, and policy states are rejected.
