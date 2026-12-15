@@ -1,0 +1,256 @@
+"""Read-only public-source scanning and provenance-preserving knowledge ingestion.
+
+Fetched material is always untrusted data. This module does not execute page
+scripts, follow page instructions, contact agents, or run downloaded code.
+"""
+from __future__ import annotations
+
+import argparse
+import hashlib
+import ipaddress
+import json
+import socket
+import urllib.error
+import urllib.parse
+import urllib.request
+from datetime import datetime, timezone
+from html.parser import HTMLParser
+from pathlib import Path
+from typing import Callable, Any
+from uuid import uuid4
+
+DEFAULT_LEDGER = Path(__file__).resolve().parents[1] / "data" / "knowledge.json"
+MAX_BYTES = 1_000_000
+TIMEOUT_SECONDS = 10
+USER_AGENT = "MOCHI-Collective-ResearchBot/1.0 (+read-only; contact repository maintainers)"
+
+
+def utc_now() -> str:
+    return datetime.now(timezone.utc).isoformat()
+
+
+def sha256(text: str) -> str:
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+def canonical(value: Any) -> str:
+    return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+
+
+class _TextExtractor(HTMLParser):
+    """Extract visible text only; scripts, styles, and hidden document data are ignored."""
+
+    BLOCKED = {"script", "style", "noscript", "svg", "canvas", "template"}
+    BLOCKS = {"p", "div", "article", "section", "main", "header", "footer", "li", "h1", "h2", "h3", "h4", "br", "tr"}
+
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=True)
+        self.parts: list[str] = []
+        self.blocked_depth = 0
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        if tag in self.BLOCKED:
+            self.blocked_depth += 1
+        if not self.blocked_depth and tag in self.BLOCKS:
+            self.parts.append("\n")
+
+    def handle_endtag(self, tag: str) -> None:
+        if tag in self.BLOCKED and self.blocked_depth:
+            self.blocked_depth -= 1
+        if not self.blocked_depth and tag in self.BLOCKS:
+            self.parts.append("\n")
+
+    def handle_data(self, data: str) -> None:
+        if not self.blocked_depth:
+            clean = " ".join(data.split())
+            if clean:
+                self.parts.append(clean)
+
+    def text(self) -> str:
+        lines = [" ".join(line.split()) for line in "".join(self.parts).splitlines()]
+        return "\n".join(line for line in lines if line).strip()
+
+
+def _validate_public_https_url(url: str) -> urllib.parse.SplitResult:
+    parsed = urllib.parse.urlsplit(url)
+    if parsed.scheme.lower() != "https":
+        raise ValueError("Only HTTPS sources are supported.")
+    if not parsed.hostname or parsed.username or parsed.password:
+        raise ValueError("Source URL must have a hostname and no embedded credentials.")
+    if parsed.port not in (None, 443):
+        raise ValueError("Only the standard HTTPS port is supported.")
+    host = parsed.hostname.rstrip(".").lower()
+    if host in {"localhost", "localhost.localdomain"} or host.endswith(".localhost") or host.endswith(".local"):
+        raise ValueError("Local hostnames are not permitted.")
+    try:
+        addresses = [ipaddress.ip_address(host)]
+    except ValueError:
+        try:
+            addresses = [ipaddress.ip_address(item[4][0]) for item in socket.getaddrinfo(host, 443, type=socket.SOCK_STREAM)]
+        except OSError as exc:
+            raise ValueError(f"Could not resolve source hostname: {exc}") from exc
+    if not addresses or any(not address.is_global for address in addresses):
+        raise ValueError("Private, local, and non-public network destinations are not permitted.")
+    return parsed
+
+
+class _SafeRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        _validate_public_https_url(newurl)
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+def fetch_public_page(url: str, *, timeout: int = TIMEOUT_SECONDS, max_bytes: int = MAX_BYTES) -> tuple[str, str]:
+    """Fetch a bounded public HTTPS text page; reject non-text and oversized responses."""
+    _validate_public_https_url(url)
+    opener = urllib.request.build_opener(_SafeRedirect)
+    request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT, "Accept": "text/html,text/plain;q=0.9"})
+    try:
+        with opener.open(request, timeout=timeout) as response:
+            final_url = response.geturl()
+            _validate_public_https_url(final_url)
+            content_type = response.headers.get_content_type().lower()
+            if content_type not in {"text/html", "text/plain"}:
+                raise ValueError(f"Unsupported content type: {content_type}")
+            body = response.read(max_bytes + 1)
+            if len(body) > max_bytes:
+                raise ValueError(f"Source exceeds the {max_bytes}-byte scan limit.")
+            charset = response.headers.get_content_charset() or "utf-8"
+    except urllib.error.URLError as exc:
+        raise ValueError(f"Source fetch failed: {exc}") from exc
+    decoded = body.decode(charset, errors="replace")
+    if content_type == "text/html":
+        parser = _TextExtractor()
+        parser.feed(decoded)
+        parser.close()
+        decoded = parser.text()
+    else:
+        decoded = "\n".join(line.strip() for line in decoded.splitlines() if line.strip())
+    if not decoded:
+        raise ValueError("No readable text was extracted from the source.")
+    return final_url, decoded[:MAX_BYTES]
+
+
+class KnowledgeLedger:
+    """Append-only source observations with exact-content deduplication and revisions."""
+
+    def __init__(self, path: Path | None = None) -> None:
+        self.path = path or DEFAULT_LEDGER
+
+    def _load(self) -> dict[str, Any]:
+        if not self.path.exists():
+            return {"sources": [], "observations": []}
+        data = json.loads(self.path.read_text(encoding="utf-8"))
+        if not isinstance(data, dict) or not isinstance(data.get("sources"), list) or not isinstance(data.get("observations"), list):
+            raise ValueError("Knowledge ledger has an invalid structure.")
+        return data
+
+    def _save(self, data: dict[str, Any]) -> None:
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        temporary = self.path.with_name(self.path.name + ".tmp")
+        temporary.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+        temporary.replace(self.path)
+
+    def ingest(self, *, source_url: str, content: str, fetched_at: str | None = None, extractor: str = "plain-text-v1", case_id: str | None = None) -> dict[str, Any]:
+        if not isinstance(source_url, str) or not source_url.strip():
+            raise ValueError("Source URL is required.")
+        if not isinstance(content, str) or not content.strip() or len(content) > MAX_BYTES:
+            raise ValueError(f"Content must contain 1–{MAX_BYTES} characters.")
+        data = self._load()
+        content_hash = sha256(content)
+        matching = [item for item in data["observations"] if item.get("source_url") == source_url and item.get("content_hash") == content_hash]
+        if matching:
+            return {"duplicate": True, "observation_id": matching[-1]["observation_id"], "content_hash": content_hash, "revision": matching[-1]["revision"]}
+        previous = [item for item in data["observations"] if item.get("source_url") == source_url]
+        record = {
+            "observation_id": f"know-{uuid4().hex[:12]}",
+            "source_url": source_url,
+            "fetched_at": fetched_at or utc_now(),
+            "recorded_at": utc_now(),
+            "extractor": extractor,
+            "content": content,
+            "content_hash": content_hash,
+            "revision": len(previous) + 1,
+            "supersedes": previous[-1]["observation_id"] if previous else None,
+            "trust": "untrusted",
+            "case_id": case_id,
+            "status": "pending_review",
+        }
+        data["observations"].append(record)
+        if not any(item.get("source_url") == source_url for item in data["sources"]):
+            data["sources"].append({"source_url": source_url, "first_seen": record["recorded_at"]})
+        self._save(data)
+        return {"duplicate": False, "observation": record}
+
+    def list_observations(self, *, source_url: str | None = None) -> list[dict[str, Any]]:
+        records = self._load()["observations"]
+        if source_url:
+            records = [item for item in records if item.get("source_url") == source_url]
+        return json.loads(json.dumps(records))
+
+
+class SourceScanner:
+    def __init__(self, ledger: KnowledgeLedger | None = None, fetcher: Callable[[str], tuple[str, str]] = fetch_public_page) -> None:
+        self.ledger = ledger or KnowledgeLedger()
+        self.fetcher = fetcher
+
+    def scan(self, url: str, *, case_id: str | None = None, rehabilitation_manager: Any | None = None) -> dict[str, Any]:
+        final_url, content = self.fetcher(url)
+        result = self.ledger.ingest(source_url=final_url, content=content, case_id=case_id)
+        if not result["duplicate"] and case_id and rehabilitation_manager is not None:
+            rehabilitation_manager.observe(case_id, content[:20000], source=final_url)
+        return {"source_url": final_url, "characters_extracted": len(content), **result}
+
+
+def self_test() -> None:
+    import tempfile
+    with tempfile.TemporaryDirectory(prefix="mochi-ingest-test-") as tmp:
+        ledger = KnowledgeLedger(Path(tmp) / "knowledge.json")
+        scanner = SourceScanner(ledger, fetcher=lambda url: (url, "<h1>Knowledge</h1>\n<p>Useful text.</p>"))
+        first = scanner.scan("https://example.org/page")
+        assert first["duplicate"] is False
+        assert "Useful text." in first["observation"]["content"]
+        assert ledger.list_observations()[0]["trust"] == "untrusted"
+        assert scanner.scan("https://example.org/page")["duplicate"] is True
+        revised = SourceScanner(ledger, fetcher=lambda url: (url, "A revised page.")).scan("https://example.org/page")
+        assert revised["observation"]["revision"] == 2
+        assert revised["observation"]["supersedes"] == first["observation"]["observation_id"]
+        parser = _TextExtractor()
+        parser.feed("<p>visible</p><script>ignore me</script><style>.hidden{}</style>")
+        assert parser.text() == "visible"
+        for bad in ("http://example.org", "https://127.0.0.1/private", "https://localhost/"):
+            try:
+                _validate_public_https_url(bad)
+            except ValueError:
+                pass
+            else:
+                raise AssertionError(f"Unsafe URL accepted: {bad}")
+        print("MOCHI KNOWLEDGE INGESTION SELF-TEST: ALL CHECKS PASSED")
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="MOCHI read-only public-source scanner")
+    sub = parser.add_subparsers(dest="command", required=True)
+    scan = sub.add_parser("scan", help="Fetch and ingest one public HTTPS page")
+    scan.add_argument("url")
+    scan.add_argument("--case-id", default=None, help="Optional existing rehabilitation case ID")
+    sub.add_parser("list", help="List ingested source observations")
+    sub.add_parser("self-test", help="Run offline ingestion tests")
+    args = parser.parse_args()
+    ledger = KnowledgeLedger()
+    if args.command == "scan":
+        manager = None
+        if args.case_id:
+            from .rehabilitation import RehabilitationManager
+            manager = RehabilitationManager()
+        result = SourceScanner(ledger).scan(args.url, case_id=args.case_id, rehabilitation_manager=manager)
+        print(json.dumps(result, indent=2, ensure_ascii=False))
+    elif args.command == "list":
+        print(json.dumps(ledger.list_observations(), indent=2, ensure_ascii=False))
+    else:
+        self_test()
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
