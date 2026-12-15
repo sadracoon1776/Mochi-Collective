@@ -70,12 +70,8 @@ The security hardening sequence begins with a trusted host authorization/capabil
 
 ## Next development slice
 
-Harden the existing emotional store before adding emotional appraisal or response integration.
+Begin the security hardening sequence with the authorization boundary. First map every public method that accepts `operator_authorized`, `consent`, or claimed agent identity, classify whether it is callable by an agent or trusted host only, and add regression tests for every exposed path. Do not mistake a Python boolean for authentication. Design the trusted host boundary before changing the API; avoid a fake in-process security token that malicious code in the same process could forge or introspect.
 
-1. Validate every persisted emotion intensity, timestamp, agent identity, and history event before returning or updating a record.
-2. Prevent lost updates between threads and separate `EmotionStore` instances within one process; document any remaining cross-process limitation rather than implying stronger guarantees.
-3. Add regression tests for malformed persisted values, malformed history, identity mismatches, and concurrent updates.
-4. Run the focused emotion tests and the full test suite where available, then inspect the resulting CI run.
-5. Keep contextual emotional appraisal as a later slice: it should use the principles in [MOCHI Emotional Foundation](notes/MOCHI_EMOTIONAL_FOUNDATION.md), including listening before correcting, level-headed anger regulation, investigating anxiety, respecting operational knowledge, and fair accountability.
+After that review, implement the smallest safe authorization/capability change that preserves current local workflows. Then isolate adapters before allowing untrusted adapter code. Continue with persistence integrity, action replay/race defenses, filesystem and rehabilitation adversarial tests, prompt-injection/input controls, availability limits, and supply-chain checks.
 
-Do not yet connect emotions to response generation, memory sharing, objective selection, permissions, or action execution in this storage-hardening slice.
+The emotional-store hardening slice remains queued, but security boundary work takes priority. Do not connect emotions to response generation, memory sharing, objective selection, permissions, or action execution during this security slice.
