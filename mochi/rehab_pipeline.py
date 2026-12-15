@@ -114,6 +114,12 @@ class RehabilitationPipeline:
         case = self._case(case_id)
         if case["state"] != "rehabilitation":
             raise ValueError("Case must be in rehabilitation before entering validation.")
+        if not operator_authorized:
+            raise PermissionError("Explicit operator authorization is required before validation.")
+        if not 1 <= timeout_seconds <= 600:
+            raise ValueError("Test timeout must be between 1 and 600 seconds.")
+        if any(item["status"] == "proposed" for item in manifest["repairs"]):
+            raise PermissionError("Every current repair must be explicitly approved before validation.")
         self.manager.transition(
             case_id, "validation", operator_authorized=operator_authorized,
             evidence=f"Workspace {workspace_id} has approved candidate edits ready for restricted testing.",
