@@ -337,3 +337,44 @@ python -m mochi.rehab_pipeline validate-stability --workspace-id WORKSPACE_ID --
 ```
 
 The number of rounds is configurable from 2 to 10. A failed round returns the case to rehabilitation automatically and blocks reintegration. Successful reintegration records a rehabilitation lesson as `pending_review`; an operator must review and accept it before it can influence shared MOCHI culture.
+
+
+### Visual perception adapters
+
+Visual input is opt-in and requires both the agent's consent and operator authorization. The
+provider-neutral pipeline stores each original frame in the observation media store, then
+stores the vision agent's interpretation as a separate provenance-bearing field and a
+separate owner-scoped memory. Both are marked untrusted and pending review; an interpretation
+never replaces or edits the original image.
+
+A local image directory can be used as a continuous frame source with no extra dependency:
+
+```python
+from pathlib import Path
+from mochi.agent_interface import AgentInputGateway, ObservationStore
+from mochi.visual_perception import ImageDirectorySource, VisualPerceptionService
+from run import build_runtime
+
+runtime = build_runtime()
+agent_id = "YOUR_AGENT_ID"  # Must already exist in the local registry.
+gateway = AgentInputGateway(runtime, ObservationStore())
+vision_agent = YOUR_VISION_ADAPTER  # Implement describe_image(image, media_type, prompt).
+
+pipeline = VisualPerceptionService(
+    gateway, agent_id, vision_agent,
+    consent=True,
+    operator_authorized=True,
+)
+source = ImageDirectorySource(Path("./frames"), interval_seconds=1.0, repeat=True)
+pipeline.run(source)
+```
+
+For a physical camera, install the optional OpenCV package with `pip install opencv-python`
+and use `CameraFrameSource(device=0)`. Camera access starts only when its frame iterator is
+run. Call `pipeline.stop()` from another thread to stop a running pipeline. The pipeline
+supports a bounded `max_frames` value and releases the camera on shutdown.
+
+A vision adapter must implement `describe_image(*, image: bytes, media_type: str, prompt: str) -> str`.
+MOCHI deliberately does not bundle a model provider or invent visual interpretations: connect
+an explicitly selected vision-capable provider adapter. Camera capture, image-file replay,
+and vision inference remain separate components so each can be tested and replaced.
