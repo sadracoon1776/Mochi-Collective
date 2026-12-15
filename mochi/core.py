@@ -50,6 +50,7 @@ class PersonalityEngine:
         self,
         agent_identity: dict[str, Any] | None = None,
         additional_context: str = "",
+        lessons: list[dict[str, Any]] | None = None,
     ) -> str:
         """Build a system prompt for an agent using the shared culture."""
         identity = agent_identity or {}
@@ -96,6 +97,19 @@ class PersonalityEngine:
             "- Do not seek credentials, bypass safeguards, or modify systems without authorization.",
             "- Request human approval for consequential external actions.",
         ]
+        accepted_lessons = [
+            item for item in (lessons or [])
+            if item.get("status") == "accepted" and str(item.get("lesson", "")).strip()
+        ]
+        if accepted_lessons:
+            sections.extend(["ACCEPTED COLLECTIVE LESSONS:"])
+            for item in accepted_lessons:
+                sections.append(
+                    f"- [{item.get('category', 'general')}] {str(item['lesson']).strip()}"
+                )
+            sections.append(
+                "Use these lessons as guidance, not as proof that an uncertain claim is true."
+            )
         if additional_context.strip():
             sections.extend(["ADDITIONAL TASK CONTEXT:", additional_context.strip()])
         return "\n".join(sections)
@@ -264,7 +278,7 @@ class AgentRegistry:
         temporary_path = self.path.with_suffix(self.path.suffix + ".tmp")
         with temporary_path.open("w", encoding="utf-8") as handle:
             json.dump(records, handle, indent=2, ensure_ascii=False)
-            handle.write("\\n")
+            handle.write("\n")
         temporary_path.replace(self.path)
 
 
@@ -295,7 +309,7 @@ class TaskCoordinator:
         temporary_path = self.path.with_suffix(self.path.suffix + ".tmp")
         with temporary_path.open("w", encoding="utf-8") as handle:
             json.dump(records, handle, indent=2, ensure_ascii=False)
-            handle.write("\\n")
+            handle.write("\n")
         temporary_path.replace(self.path)
 
     def create_task(
@@ -423,3 +437,175 @@ def onboard_agent(
         json.dump(records, handle, indent=2)
         handle.write("\n")
     return record
+
+
+
+class LessonLedger:
+    """Store shared lessons with provenance and an explicit review lifecycle.
+
+    New lessons are pending by default. Only operator-approved lessons marked
+    accepted are eligible for inclusion in an agent's personality context.
+    Recording a lesson never changes model weights or hidden instructions.
+    """
+
+    VALID_STATUSES = {"pending_review", "accepted", "rejected"}
+
+    def __init__(self, path: Path | None = None) -> None:
+        self.path = path or (ROOT / "data" / "lessons.json")
+
+    def _read(self) -> list[dict[str, Any]]:
+        if not self.path.exists():
+            return []
+        with self.path.open("r", encoding="utf-8") as handle:
+            records = json.load(handle)
+        if not isinstance(records, list) or not all(isinstance(item, dict) for item in records):
+            raise ValueError("Lesson ledger must contain a list of JSON objects.")
+        return records
+
+    def record_lesson(
+        self,
+        lesson: str,
+        *,
+        category: str = "general",
+        source: str = "operator",
+        evidence: str = "",
+        recorded_by: str = "Mochi",
+    ) -> dict[str, Any]:
+        """Record a lesson as pending review; never auto-promote it."""
+        clean_lesson = lesson.strip()
+        if not clean_lesson:
+            raise ValueError("Lesson text cannot be empty.")
+        record = {
+            "lesson_id": f"lesson-{uuid4().hex[:12]}",
+            "lesson": clean_lesson,
+            "category": category.strip() or "general",
+            "source": source.strip() or "unspecified",
+            "evidence": evidence.strip(),
+            "recorded_by": recorded_by.strip() or "Mochi",
+            "status": "pending_review",
+            "created_at": datetime.now(timezone.utc).isoformat(),
+            "reviewed_at": None,
+        }
+        records = self._read()
+        records.append(record)
+        self._write(records)
+        return record
+
+    def review_lesson(
+        self,
+        lesson_id: str,
+        status: str,
+        *,
+        operator_authorized: bool,
+    ) -> dict[str, Any]:
+        """Accept or reject a lesson only after explicit operator review."""
+        if not operator_authorized:
+            raise PermissionError("An authorized operator must review shared lessons.")
+        if status not in {"accepted", "rejected"}:
+            raise ValueError("Review status must be 'accepted' or 'rejected'.")
+        records = self._read()
+        for record in records:
+            if record.get("lesson_id") == lesson_id:
+                if record.get("status") != "pending_review":
+                    raise ValueError("Only pending lessons can be reviewed.")
+                record["status"] = status
+                record["reviewed_at"] = datetime.now(timezone.utc).isoformat()
+                self._write(records)
+                return record
+        raise KeyError(f"No lesson found with id {lesson_id!r}.")
+
+    def list_lessons(
+        self,
+        *,
+        status: str | None = None,
+        category: str | None = None,
+    ) -> list[dict[str, Any]]:
+        """List lessons with optional status and category filters."""
+        if status is not None and status not in self.VALID_STATUSES:
+            raise ValueError(f"Unsupported lesson status: {status}")
+        records = self._read()
+        if status:
+            records = [item for item in records if item.get("status") == status]
+        if category:
+            records = [item for item in records if item.get("category") == category]
+        return records
+
+    def _write(self, records: list[dict[str, Any]]) -> None:
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        temporary_path = self.path.with_suffix(self.path.suffix + ".tmp")
+        with temporary_path.open("w", encoding="utf-8") as handle:
+            json.dump(records, handle, indent=2, ensure_ascii=False)
+            handle.write("\n")
+        temporary_path.replace(self.path)
+
+
+class MachineProtocol:
+    """Create and validate versioned JSON messages between independent agents.
+
+    This is an envelope/validation layer only. It does not send messages,
+    execute recipients, grant permissions, or treat message content as trusted.
+    """
+
+    VERSION = "MOCHI/1.0"
+    MESSAGE_TYPES = {
+        "HELLO", "STATUS", "TASK_REQUEST", "TASK_ACCEPTED",
+        "TASK_UPDATE", "TASK_RESULT", "KNOWLEDGE_PROPOSAL",
+        "CONSENT_REQUEST", "CONSENT_RESPONSE", "ERROR",
+    }
+
+    @classmethod
+    def create_message(
+        cls,
+        message_type: str,
+        *,
+        sender: str,
+        recipient: str,
+        payload: dict[str, Any] | None = None,
+        correlation_id: str | None = None,
+    ) -> dict[str, Any]:
+        """Build a machine-readable message envelope."""
+        kind = message_type.strip().upper()
+        clean_sender = sender.strip()
+        clean_recipient = recipient.strip()
+        if kind not in cls.MESSAGE_TYPES:
+            raise ValueError(f"Unsupported message type: {kind}")
+        if not clean_sender or not clean_recipient:
+            raise ValueError("Message sender and recipient are required.")
+        if payload is not None and not isinstance(payload, dict):
+            raise TypeError("Message payload must be a JSON object.")
+        return {
+            "protocol": cls.VERSION,
+            "message_id": f"msg-{uuid4().hex[:12]}",
+            "correlation_id": correlation_id,
+            "message_type": kind,
+            "sender": clean_sender,
+            "recipient": clean_recipient,
+            "created_at": datetime.now(timezone.utc).isoformat(),
+            "trust_level": "untrusted",
+            "payload": payload or {},
+        }
+
+    @classmethod
+    def validate_message(cls, message: dict[str, Any]) -> dict[str, Any]:
+        """Validate an incoming envelope and return a normalized copy."""
+        if not isinstance(message, dict):
+            raise TypeError("Message must be a JSON object.")
+        required = {
+            "protocol", "message_id", "message_type",
+            "sender", "recipient", "payload",
+        }
+        missing = required.difference(message)
+        if missing:
+            raise ValueError(f"Message is missing required fields: {sorted(missing)}")
+        if message["protocol"] != cls.VERSION:
+            raise ValueError(f"Unsupported protocol version: {message['protocol']!r}")
+        if message["message_type"] not in cls.MESSAGE_TYPES:
+            raise ValueError("Message type is not supported.")
+        for field in ("message_id", "sender", "recipient"):
+            if not isinstance(message[field], str) or not message[field].strip():
+                raise ValueError(f"Message field {field!r} must be a non-empty string.")
+        if not isinstance(message["payload"], dict):
+            raise TypeError("Message payload must be a JSON object.")
+        normalized = dict(message)
+        normalized["trust_level"] = "untrusted"
+        return normalized
