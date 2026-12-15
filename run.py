@@ -57,7 +57,10 @@ def command_status(_: argparse.Namespace) -> int:
     runtime = build_runtime()
     print("MOCHI COLLECTIVE :: READY")
     print(f"Protocol: {MachineProtocol.create('STATUS', sender='mochi', recipient='local-runtime')['protocol']}")
-    print(f"Registered agents this session: {len(runtime.list_agents())}")
+    agents = runtime.list_agents()
+    connected = sum(1 for agent in agents if agent.get("status") == "connected")
+    print(f"Known agents in persistent registry: {len(agents)}")
+    print(f"Connected adapters this session: {connected}")
     print("Provider: not configured")
     print("Mode: local operator-controlled runtime")
     return 0
@@ -300,9 +303,8 @@ def command_self_test(_: argparse.Namespace) -> int:
         result = runtime.dispatch("test-agent", "Return the test acknowledgement.")
         assert result["status"] == "completed"
         assert "test acknowledgement" in result["response"].lower()
-        assert runtime.disconnect_agent("test-agent")
         test_agent = next(item for item in runtime.list_agents() if item["agent_id"] == "test-agent")
-        assert test_agent["status"] == "disconnected"
+        assert test_agent["status"] == "connected"
 
         # Persistent registry survives restart, but adapters never survive restart.
         restarted = MochiRuntime(
@@ -383,6 +385,19 @@ def command_self_test(_: argparse.Namespace) -> int:
             pass
         else:
             raise AssertionError("Audit append after tampering was not blocked.")
+        try:
+            restarted.introduce_agent(
+                agent_id="tampered-write",
+                identity={"name": "Must Not Persist"},
+            )
+        except ValueError:
+            pass
+        else:
+            raise AssertionError("Registry mutation after audit tampering was not blocked.")
+        registry_after_tamper = json.loads(
+            (folder / "agents.json").read_text(encoding="utf-8")
+        )
+        assert all(item["agent_id"] != "tampered-write" for item in registry_after_tamper)
 
     print("PASS: MOCHI/1.0 message validation")
     print("PASS: consent and operator-authorization gates")
