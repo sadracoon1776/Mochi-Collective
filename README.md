@@ -95,7 +95,8 @@ This repository is the canonical source of truth for the MOCHI framework. GitHub
 
 - Automatic discovery/contact with outside agents and live provider integrations or network transport.
 - Background agent operation, autonomous source discovery/crawling, and continuous agent monitoring. Scheduled source scans are now available for the operator-maintained URL registry.
-- Automated source-code repair generation and a managed isolated execution laboratory.
+- Model-generated patch drafting and autonomous repair selection. The current system creates structured repair plans; candidate source text must still be supplied for review.
+- Semantic capability testing beyond operator-supplied declarations and regression evidence. A capability marked verified must be backed by explicit tests, not merely claimed.
 - Distributed or encrypted archive synchronization.
 
 These are future development areas, not capabilities to assume are already available.
@@ -204,10 +205,25 @@ python -m mochi.rehab_pipeline stage --source ./agent-source --case-id CASE_ID -
 python -m mochi.rehab_pipeline inspect --workspace-id WORKSPACE_ID --operator-authorized
 python -m mochi.rehab_pipeline propose --workspace-id WORKSPACE_ID --file agent.py --text-file repaired-agent.py --description "Targeted repair" --operator-authorized
 python -m mochi.rehab_pipeline approve --workspace-id WORKSPACE_ID --repair-id REPAIR_ID --reason "Reviewed diff and approved" --operator-authorized
-python -m mochi.rehab_pipeline validate --workspace-id WORKSPACE_ID --operator-authorized
+python -m mochi.rehab_pipeline validate-stability --workspace-id WORKSPACE_ID --rounds 3 --operator-authorized
 python -m mochi.rehab_pipeline reintegrate --workspace-id WORKSPACE_ID --evidence "Reviewed matching test report and candidate hash" --operator-authorized
 # If validation fails, return the case to rehabilitation before proposing another repair:
 python -m mochi.rehabilitation transition --case-id CASE_ID --target rehabilitation --evidence "Validation failed; repair needs revision" --operator-authorized
 ```
 
 A failed or unavailable Docker run is recorded as failed validation, not as a pass. The operator can return the case to rehabilitation for another repair. The pipeline records evidence; it does not automatically copy candidate code into a live agent or grant external permissions.
+
+
+### Rehabilitation intelligence layer
+
+The pipeline now builds a structured repair plan from the latest static findings. Each task retains the source path, line, signal, recommended action, and test categories. The plan is diagnostic guidance, not an automatically generated patch. Candidate patches are currently authored or supplied by an operator and are recorded with original/candidate hashes and a reviewable diff.
+
+Capability comparisons keep three ideas separate: what the original declared, what the candidate declares, and what tests explicitly demonstrate. A new declaration is not treated as restored capability until there is supporting test evidence.
+
+Run repeated stability checks after approving a candidate:
+
+```bash
+python -m mochi.rehab_pipeline validate-stability --workspace-id WORKSPACE_ID --rounds 3 --operator-authorized
+```
+
+The number of rounds is configurable from 2 to 10. A failed round returns the case to rehabilitation automatically and blocks reintegration. Successful reintegration records a rehabilitation lesson as `pending_review`; an operator must review and accept it before it can influence shared MOCHI culture.
