@@ -48,12 +48,20 @@ jobs:
             const current = (issue.labels || []).map(label =>
               typeof label === 'string' ? label : label.name
             );
-            if (context.payload.action === 'edited' && current.includes('intake-approved')) {
-              await github.rest.issues.removeLabel({
-                ...context.repo,
-                issue_number: issue.number,
-                name: 'intake-approved'
-              });
+            if (context.payload.action === 'edited') {
+              for (const name of ['intake-approved', 'intake-needs-review']) {
+                if (current.includes(name)) {
+                  try {
+                    await github.rest.issues.removeLabel({
+                      ...context.repo,
+                      issue_number: issue.number,
+                      name
+                    });
+                  } catch (error) {
+                    if (error.status !== 404) throw error;
+                  }
+                }
+              }
             }
             if (!current.includes('intake-pending')) {
               await github.rest.issues.addLabels({
@@ -181,7 +189,7 @@ jobs:
               return;
             }
 
-            const marker = '<!-- mochi-intake-approved:v1 -->';
+            const marker = '<!-- mochi-intake-approved:v1:' + currentHash + ' -->';
             if (!comments.some(comment => comment.body?.includes(marker))) {
               await github.rest.issues.createComment({
                 ...context.repo,
