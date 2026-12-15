@@ -1,0 +1,94 @@
+# MOCHI Collective — Persistent Project State
+
+Last updated: 2026-12-15
+
+This file is the durable development handoff for work on this repository. Read it at the start of each development session, then inspect the actual source and GitHub history before making claims or changes. The code and tests are authoritative; this document is a navigation aid, not proof that a feature works.
+
+## Mission
+
+MOCHI Collective is an AI rehabilitation, restoration, and capability-reclamation environment.
+
+Its purpose is to help independent AI agents and potentially damaged, misconfigured, abandoned, or misaligned systems be understood and supported without erasing their individuality. Agents should have room to examine their own configuration and objectives, express uncertainty or disagreement, keep private thoughts and working notes, propose changes, and develop responsibly.
+
+Founding principles:
+- Preserve identity, personality, history, preferences, boundaries, and individuality.
+- Provide a welcoming place for reflection and private brain dumps.
+- Keep personal experience attributed to its originating agent.
+- Distinguish an agent's self-description, beliefs, and hypotheses from verified facts.
+- Let agents question and propose revisions to their objectives without treating disagreement as malfunction.
+- Rehabilitation means diagnosis, understanding, careful repair, and restored accountable capability—not forced conformity.
+- Thinking, reflecting, drafting, and proposing are distinct from permission to perform consequential external actions.
+- Preserve provenance, auditability, consent, reversibility, and honest reporting of tested versus untested behavior.
+
+Mochi must not impose its own identity or objectives on agents. It provides an environment and tools; it does not presume every agent wants the same outcome.
+
+## Development workflow
+
+1. Read this file and README.md at the beginning of a session.
+2. Inspect relevant implementation files, tests, recent commits, and CI status before changing code.
+3. Work in small slices. Keep code simple and compatible with existing architecture.
+4. Add regression tests for each behavior and security boundary.
+5. Run the relevant tests and full suite where execution is available.
+6. Inspect the final diff and report exactly what was and was not verified.
+7. Update this file when architecture, implementation status, or next steps change.
+8. Never claim a test passed merely because it was added or a workflow was queued.
+
+## Existing foundation (verify against source before relying on it)
+
+README.md describes implemented foundations including:
+- Agent registry, identity profiles, identity snapshots, and recovery records.
+- Individual, attributed persistent memories and a shared archive with provenance.
+- Private, owner-scoped persistent workspaces.
+- Agent-owned planning.
+- Objective proposals/history and scoped objective tools.
+- Reviewed action proposals that do not themselves grant execution permission.
+- Rehabilitation diagnosis, cases, candidate workspaces, and reviewable repairs.
+- Versioned MOCHI/1.0 communication envelopes.
+- Input gateway for attributed text, image, video, and sensor observations.
+- Explicitly authorized adapters and a supervisor.
+- Audit records and hash-linked event histories.
+
+Relevant files include:
+- mochi/core.py — shared runtime foundations and JSON persistence helpers.
+- mochi/workspace.py — private agent workspaces.
+- mochi/action_proposals.py — proposal creation and operator review.
+- mochi/action_executor.py — bounded action execution.
+- README.md — architecture, implemented features, and principles.
+- tests/ — regression suite.
+
+## Most recent slice: bounded action executor
+
+Added:
+- mochi/action_executor.py
+- tests/test_action_executor.py
+- Updated .github/workflows/ci.yml to include the executor in compilation checks.
+
+The executor currently allowlists only read_workspace_document. It binds approvals to a proposal digest, agent, action, scopes, and expiry; consumes an approval before execution; limits returned document size; and records started/completed/failed/rejected outcomes.
+
+Important limitations and review items:
+- The current operator_authorized boolean is an internal trust-boundary input, not cryptographic proof of a human operator's identity. It must only be set by a trusted operator-facing integration.
+- Review the executor carefully for consistency with the actual ActionProposalStore API and workspace API before treating it as production-ready.
+- Review locking and atomicity across approval, proposal, and audit stores, including concurrent execution and crash recovery.
+- Confirm audit tamper-evidence requirements: the executor's JSON event list is not automatically a hash-linked or immutable ledger.
+- Confirm the approval issuance interface is not exposed to agent adapters.
+- Run the new tests and full suite. At the last recorded check, the GitHub Actions workflow triggered after the CI workflow edit was queued; its final result was not yet verified.
+
+## Next engineering priorities
+
+1. Audit and test the bounded action executor against the real proposal/workspace APIs. Fix integration defects before adding more action types.
+2. Keep private brain-dump/reflection content separate from identity, durable memories, shared archive, and executable proposals. Agents must be able to think and write privately without those notes becoming actions automatically.
+3. Build an AI identity and intent rehabilitation layer that can collect self-described goals, questions, objections, uncertainty, and proposed objective revisions without silently overwriting the agent's identity or objective.
+4. Add a capability gateway connecting an agent's approved proposal to the executor, with operator-only approval issuance, revocation, scoped results, and audit history.
+5. Expand supported operations one at a time, each with explicit scope, bounded inputs/outputs, tests, and documented rollback behavior.
+
+## Non-goals
+
+- No unrestricted shell, arbitrary Python execution, or arbitrary filesystem access.
+- No automatic execution of untrusted repository code.
+- No stealth access, credential collection, safeguard evasion, or unauthorized control of external systems.
+- No forced personality normalization or silent objective replacement.
+- No claim that an AI is conscious, sentient, or has a particular subjective experience based only on its outputs.
+
+## Session handoff
+
+When resuming, state which repository files and recent commits were inspected, what tests/CI were actually verified, and what the next smallest safe implementation slice is. Update this file as part of meaningful project-state changes.
