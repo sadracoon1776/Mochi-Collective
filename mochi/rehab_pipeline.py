@@ -398,10 +398,20 @@ def self_test() -> None:
         )
         assert comparison["comparison"]["newly_declared"] == ["repair_planning"]
         assert comparison["comparison"]["declared_but_unverified"] == ["repair_planning"]
-        proposed = pipeline.propose_repair(
-            wid, "agent.py", "def safe():\n    return True\n",
-            description="Synthetic no-op candidate proposal.", operator_authorized=True,
+        class SyntheticRepairAdapter:
+            def generate(self, *, system_prompt: str, message: str) -> str:
+                assert "will not be executed" in system_prompt
+                assert "original_source" in message
+                return "def safe():\n    return True\n"
+
+        proposed = pipeline.generate_candidate_patch(
+            wid, "agent.py", description="Synthetic no-op candidate proposal.",
+            adapter=SyntheticRepairAdapter(), generator_id="synthetic-test-adapter",
+            operator_authorized=True,
         )
+        assert proposed["generation_provenance"]["status"] == "untrusted_candidate_pending_review"
+        assert proposed["generation_provenance"]["original_sha256"]
+        assert proposed["generation_provenance"]["candidate_sha256"]
         pipeline.approve_repair(
             wid, proposed["workspace_repair"]["repair_id"],
             approval_reason="Synthetic test approval.", operator_authorized=True,
