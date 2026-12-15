@@ -120,6 +120,20 @@ class RehabilitationPipeline:
             artifact = self._attach(manifest["case_id"], "strategy_report", report)
             return {"report": report, "case_artifact": artifact}
         return {"report": report}
+    def review_identity(self, workspace_id: str, current_identity: dict[str, Any], *,
+                        operator_authorized: bool) -> dict[str, Any]:
+        """Record identity drift against the case-opening baseline for human review."""
+        if not operator_authorized:
+            raise PermissionError("Operator authorization is required to record identity review.")
+        manifest, _ = self.workspace._load(workspace_id)
+        comparison = self.manager.compare_identity_snapshot(
+            manifest["case_id"], current_identity
+        )
+        comparison["workspace_id"] = workspace_id
+        comparison["review_status"] = "unchanged" if comparison["unchanged"] else "review_required"
+        artifact = self._attach(manifest["case_id"], "identity_comparison", comparison)
+        return {"comparison": comparison, "case_artifact": artifact}
+
     def build_repair_plan(self, workspace_id: str, *, operator_authorized: bool) -> dict[str, Any]:
         if not operator_authorized:
             raise PermissionError("Operator authorization is required to build a repair plan.")
@@ -147,6 +161,8 @@ class RehabilitationPipeline:
             "workspace_id": workspace_id, "case_id": manifest["case_id"],
             "created_at": datetime.now(timezone.utc).isoformat(),
             "source_tree_sha256": _tree_digest(manifest["files"], "original_sha256"),
+            "identity_baseline_sha256": self._case(manifest["case_id"]).get("identity_snapshot_hash"),
+            "identity_policy": "identity baseline is preserved; differences require separate review and are never automatically repaired",
             "finding_count": len(latest.get("findings", [])),
             "tasks": tasks,
             "policy": "candidate patches require separate provenance, operator approval, and restricted regression testing",
