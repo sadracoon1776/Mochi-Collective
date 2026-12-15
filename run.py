@@ -293,6 +293,21 @@ def command_self_test(_: argparse.Namespace) -> int:
         )
         assert unsupported_enrolled["status"] == "enrolled"
         assert unsupported_enrolled["identity"] == unsupported["identity"]
+        rediagnosed = runtime.evaluate_agent("lifecycle-unsupported")
+        assert rediagnosed["capability_gaps"] == ["file_access", "shell"]
+        assert next(
+            item for item in runtime.list_agents()
+            if item["agent_id"] == "lifecycle-unsupported"
+        )["status"] == "enrolled"
+
+        personality_identity = {
+            "name": "Distinct Mochi",
+            "personality": {"traits": ["curious", "sarcastic"], "voice": "playful"},
+            "preferences": {"humor": "dry"},
+        }
+        personality_prompt = runtime.personality.build_prompt(identity=personality_identity)
+        assert "sarcastic" in personality_prompt
+        assert "dry" in personality_prompt
 
         replica = runtime.replicate_agent(
             source_agent_id="lifecycle-unsupported",
