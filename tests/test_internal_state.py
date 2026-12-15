@@ -4,6 +4,7 @@ import json
 import unittest
 
 from mochi.internal_state import InternalStateStore, STATE_DIMENSIONS
+from mochi.core import LessonLedger, MemoryStore, MochiRuntime, PersonalityEngine
 
 
 class InternalStateStoreTests(unittest.TestCase):
@@ -111,6 +112,65 @@ class InternalStateEstimatorTests(unittest.TestCase):
         invalid = dict(self.telemetry, evidence_quality=1.5)
         with self.assertRaises(ValueError):
             self.estimator.estimate(invalid)
+
+
+class InternalStateRuntimeIntegrationTests(unittest.TestCase):
+    def setUp(self):
+        self.temp_dir = __import__("tempfile").TemporaryDirectory()
+        self.addCleanup(self.temp_dir.cleanup)
+        from pathlib import Path
+        folder = Path(self.temp_dir.name)
+        self.runtime = MochiRuntime(
+            personality=PersonalityEngine(),
+            lessons=LessonLedger(folder / "lessons.json"),
+            memory=MemoryStore(folder / "memory.json"),
+            audit_path=folder / "audit.json",
+            registry_path=folder / "agents.json",
+            rehabilitation_path=folder / "rehabilitation.json",
+            objective_path=folder / "objectives.json",
+            workspace_path=folder / "workspaces.json",
+            action_proposal_path=folder / "proposals.json",
+            internal_state_path=folder / "internal_state.json",
+        )
+        self.runtime.introduce_agent(
+            agent_id="state-agent",
+            identity={"name": "State Agent"},
+            declared_capabilities=["text_generation"],
+        )
+        self.telemetry = {
+            "unanswered_questions": 1,
+            "missing_evidence": 2,
+            "conflicting_evidence": 1,
+            "evidence_quality": 0.7,
+            "active_tasks": 1,
+            "pending_subtasks": 2,
+            "context_load": 0.3,
+            "objective_alignment": 0.8,
+            "blocked_dependencies": 0,
+        }
+
+    def test_host_telemetry_is_estimated_persisted_and_audited(self):
+        result = self.runtime.estimate_internal_state("state-agent", self.telemetry)
+        self.assertEqual(result["state"]["source"], "task_telemetry_v1")
+        self.assertEqual(
+            result["state"]["values"],
+            result["estimate"]["values"],
+        )
+        audit = json.loads(self.runtime.audit_path.read_text(encoding="utf-8"))
+        self.assertEqual(audit[-1]["event"], "internal_state_estimated")
+        self.assertEqual(audit[-1]["details"]["agent_id"], "state-agent")
+        self.assertFalse(audit[-1]["details"]["is_subjective_experience_claim"])
+
+    def test_unknown_agent_is_rejected(self):
+        with self.assertRaises(KeyError):
+            self.runtime.estimate_internal_state("missing-agent", self.telemetry)
+
+    def test_invalid_telemetry_does_not_write_state(self):
+        invalid = dict(self.telemetry, active_tasks=-1)
+        with self.assertRaises(ValueError):
+            self.runtime.estimate_internal_state("state-agent", invalid)
+        state = self.runtime.internal_state.read("state-agent")
+        self.assertTrue(all(value is None for value in state["values"].values()))
 
 
 if __name__ == "__main__":
