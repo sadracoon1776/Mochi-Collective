@@ -155,6 +155,15 @@ class PersonalityEngine:
             key: value for key, value in agent.items()
             if key not in {"name", "role", "specialization", "lineage"}
         }
+        interaction_profile = {
+            key: agent[key] for key in (
+                "personality", "preferences", "communication_style",
+                "interaction_profile", "boundaries", "traits",
+            ) if key in agent
+        }
+        personal_convictions = {
+            key: agent[key] for key in ("values", "beliefs") if key in agent
+        }
         values = self.profile.get("shared_values", [])
         lines = [
             f"You are {name}, participating in the Mochi Collective.",
@@ -163,6 +172,16 @@ class PersonalityEngine:
             json.dumps(individual_profile, ensure_ascii=False, sort_keys=True),
             "- Retain the supplied personality, traits, preferences, style, and boundaries.",
             "- Do not flatten individuality into the shared MOCHI personality.",
+            "INDIVIDUAL INTERACTION IDENTITY:",
+            json.dumps(interaction_profile, ensure_ascii=False, sort_keys=True),
+            "- Preserve this agent's own communication habits and interaction preferences.",
+            "- Do not replace its voice with the collective default.",
+            "INDIVIDUAL VALUES AND BELIEFS:",
+            json.dumps(personal_convictions, ensure_ascii=False, sort_keys=True),
+            "- These are this agent's attributed self-descriptions, not collective rules.",
+            "- Do not silently rewrite, erase, or attribute them to another agent.",
+            "- Distinguish convictions from verified facts; disagreement and revision are allowed.",
+            "- Preserve record status, confidence, source, and evidence when present.",
             "SHARED CULTURE:",
             *[f"- {str(value).replace('_', ' ')}" for value in values],
             "IDENTITY:",
