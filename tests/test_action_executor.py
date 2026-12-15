@@ -2,10 +2,11 @@
 from __future__ import annotations
 
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 
-from mochi.action_executor import BoundedActionExecutor, ExecutionApprovalStore
+from mochi.action_executor import MAX_AUDIT_RECORDS, BoundedActionExecutor, ExecutionApprovalStore
 from mochi.action_proposals import ActionProposalStore
 from mochi.workspace import AgentWorkspaceStore
 
@@ -101,6 +102,92 @@ class BoundedActionExecutorTests(unittest.TestCase):
         atomic_json_write(self.approvals.path, records)
         with self.assertRaises(PermissionError):
             self.executor.execute(proposal["proposal_id"], approval["approval_id"])
+
+    def test_approval_issued_during_execution_is_not_lost(self):
+        """An approval issued concurrently must survive execution's file update."""
+        first, second = self.make_proposal(), self.make_proposal()
+        first_approval = self.approve(first)
+        issued = {}
+        real_load = self.approvals._load
+
+        def load_then_issue_concurrently():
+            records = real_load()
+            if not issued:
+                issued["started"] = True
+                worker = threading.Thread(
+                    target=lambda: issued.update(approval=self.approve(second))
+                )
+                worker.start()
+                worker.join(timeout=0.2)
+                issued["worker"] = worker
+            return records
+
+        self.approvals._load = load_then_issue_concurrently
+        try:
+            self.executor.execute(first["proposal_id"], first_approval["approval_id"])
+        finally:
+            self.approvals._load = real_load
+        issued["worker"].join(timeout=5)
+        self.assertFalse(issued["worker"].is_alive())
+        stored_ids = {item["approval_id"] for item in real_load()}
+        self.assertIn(issued["approval"]["approval_id"], stored_ids)
+
+    def test_spent_approvals_are_pruned_so_new_ones_can_be_issued(self):
+        proposal = self.make_proposal()
+        self.approvals.path.write_text(
+            "[" + ",".join(
+                '{"approval_id":"old%d","status":"consumed"}' % i
+                for i in range(MAX_AUDIT_RECORDS)
+            ) + "]",
+            encoding="utf-8",
+        )
+        approval = self.approve(proposal)
+        stored = self.approvals._load()
+        self.assertEqual(len(stored), MAX_AUDIT_RECORDS)
+        self.assertEqual(stored[-1]["approval_id"], approval["approval_id"])
+        self.assertNotIn("old0", {item["approval_id"] for item in stored})
+
+    def test_active_approvals_are_never_pruned_to_make_room(self):
+        proposal = self.make_proposal()
+        self.approvals.path.write_text(
+            "[" + ",".join(
+                '{"approval_id":"live%d","status":"active"}' % i
+                for i in range(MAX_AUDIT_RECORDS)
+            ) + "]",
+            encoding="utf-8",
+        )
+        with self.assertRaises(ValueError):
+            self.approve(proposal)
+        self.assertEqual(len(self.approvals._load()), MAX_AUDIT_RECORDS)
+
+    def test_unknown_approval_statuses_are_preserved(self):
+        proposal = self.make_proposal()
+        self.approvals.path.write_text(
+            "[" + ",".join(
+                '{"approval_id":"unknown%d","status":"mystery"}' % i
+                for i in range(MAX_AUDIT_RECORDS)
+            ) + "]",
+            encoding="utf-8",
+        )
+        with self.assertRaises(ValueError):
+            self.approve(proposal)
+        self.assertEqual(len(self.approvals._load()), MAX_AUDIT_RECORDS)
+        self.assertEqual(self.approvals._load()[0]["status"], "mystery")
+
+    def test_full_audit_log_does_not_consume_the_approval(self):
+        proposal = self.make_proposal()
+        approval = self.approve(proposal)
+        self.executor.audit_path.write_text(
+            "[" + ",".join('{"n":%d}' % i for i in range(MAX_AUDIT_RECORDS)) + "]",
+            encoding="utf-8",
+        )
+        with self.assertRaises(ValueError):
+            self.executor.execute(proposal["proposal_id"], approval["approval_id"])
+        stored = next(
+            item for item in self.approvals._load()
+            if item["approval_id"] == approval["approval_id"]
+        )
+        self.assertEqual(stored["status"], "active")
 
     def test_other_agent_workspace_cannot_be_read(self):
         proposal = self.make_proposal(
