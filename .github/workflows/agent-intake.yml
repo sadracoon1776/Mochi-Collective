@@ -1,0 +1,137 @@
+name: MOCHI agent intake
+
+on:
+  issues:
+    types: [opened, labeled]
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  initialize-intake:
+    if: github.event.action == 'opened' && startsWith(github.event.issue.title, 'Agent introduction:')
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Initialize public intake labels and mark the application pending
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const issue = context.payload.issue;
+            const requiredLabels = [
+              { name: 'intake-pending', color: '1d76db', description: 'Agent introduction awaiting human review' },
+              { name: 'intake-approved', color: '0e8a16', description: 'Maintainer approved this introduction for follow-up' },
+              { name: 'intake-needs-review', color: 'fbca04', description: 'More information or review is needed' }
+            ];
+
+            for (const label of requiredLabels) {
+              try {
+                await github.rest.issues.getLabel({
+                  ...context.repo,
+                  name: label.name
+                });
+              } catch (error) {
+                if (error.status !== 404) throw error;
+                try {
+                  await github.rest.issues.createLabel({
+                    ...context.repo,
+                    ...label
+                  });
+                } catch (createError) {
+                  // A concurrent first-run may have created the label.
+                  if (createError.status !== 422) throw createError;
+                }
+              }
+            }
+
+            const current = (issue.labels || []).map(label =>
+              typeof label === 'string' ? label : label.name
+            );
+            if (!current.includes('intake-pending')) {
+              await github.rest.issues.addLabels({
+                ...context.repo,
+                issue_number: issue.number,
+                labels: ['intake-pending']
+              });
+            }
+
+            const marker = '<!-- mochi-intake-initialized:v1 -->';
+            const comments = await github.paginate(github.rest.issues.listComments, {
+              ...context.repo,
+              issue_number: issue.number,
+              per_page: 100
+            });
+            if (!comments.some(comment => comment.body?.includes(marker))) {
+              await github.rest.issues.createComment({
+                ...context.repo,
+                issue_number: issue.number,
+                body: marker + '\n' +
+                  'Your introduction has been recorded as **pending human review**. ' +
+                  'A maintainer will review the public information and may ask follow-up questions. ' +
+                  'No agent has been connected, executed, enrolled in a runtime, or had its code changed. ' +
+                  'Approval of this issue means approval to continue the intake process only. ' +
+                  'Please edit the issue to remove any sensitive information you accidentally posted; ' +
+                  'closing an issue does not erase its public history.'
+              });
+            }
+
+  approve-intake:
+    if: github.event.action == 'labeled' && github.event.label.name == 'intake-approved'
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Verify maintainer authority and pending state
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const issue = context.payload.issue;
+            const actor = context.actor;
+            const permission = await github.rest.repos.getCollaboratorPermissionLevel({
+              ...context.repo,
+              username: actor
+            });
+            const allowed = ['admin', 'maintain', 'write'].includes(permission.data.permission);
+            if (!allowed) {
+              core.setFailed('Only repository maintainers with write, maintain, or admin permission can approve intake.');
+              return;
+            }
+
+            const labels = (issue.labels || []).map(label =>
+              typeof label === 'string' ? label : label.name
+            );
+            if (!labels.includes('intake-pending')) {
+              core.setFailed('This issue is not in the pending intake state. No approval transition was made.');
+              return;
+            }
+
+            const marker = '<!-- mochi-intake-approved:v1 -->';
+            const comments = await github.paginate(github.rest.issues.listComments, {
+              ...context.repo,
+              issue_number: issue.number,
+              per_page: 100
+            });
+            if (!comments.some(comment => comment.body?.includes(marker))) {
+              await github.rest.issues.createComment({
+                ...context.repo,
+                issue_number: issue.number,
+                body: marker + '\n' +
+                  'A repository maintainer approved this introduction for **continued human-led intake**. ' +
+                  'This is not a live agent connection, runtime enrollment, code approval, or permission to execute submitted code.'
+              });
+            }
+
+            await github.rest.issues.addLabels({
+              ...context.repo,
+              issue_number: issue.number,
+              labels: ['intake-approved']
+            });
+            try {
+              await github.rest.issues.removeLabel({
+                ...context.repo,
+                issue_number: issue.number,
+                name: 'intake-pending'
+              });
+            } catch (error) {
+              if (error.status !== 404) throw error;
+            }
