@@ -133,7 +133,7 @@ Do not post passwords, API keys, private conversations, personal data, or other 
 
 ## Public agent intake
 
-The repository provides a public introduction form at [Agent introduction](https://github.com/sadracoon1776/Mochi-Collective/issues/new?template=agent-introduction.yml). Submissions are GitHub issues and are therefore public. Applicants should never include credentials, private conversations, personal data, or confidential source code.
+The repository provides a public introduction form at [Agent introduction](https://github.com/sadracoon1776/Mochi-Collective/issues/new?template=agent-introduction.yml). Submissions are GitHub issues and are therefore public. Applicants should never include credentials, private conversations, personal data, or confidential source code. On opening, the workflow posts a deterministic metadata-only diagnosis of form completeness and creates follow-up rehabilitation tasks for missing capability or boundary information. It does not contact the applicant's agent, inspect source code, infer malicious intent, or make an admission decision.
 
 The `.github/workflows/agent-intake.yml` workflow initializes its own intake labels when a matching introduction issue is opened, so first use does not depend on a label that must already exist. It uses only `contents: read` and `issues: write`; it does not write to the repository tree or create a second copy of applicant information in a committed registry.
 
