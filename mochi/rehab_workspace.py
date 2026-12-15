@@ -107,6 +107,51 @@ def _event(manifest: dict[str, Any], kind: str, details: dict[str, Any]) -> None
     events.append(body)
 
 
+REPAIR_GUIDANCE = {
+    "process_control": "Remove direct process control; replace it with a narrow, allowlisted capability adapter.",
+    "process_execution": "Remove shell/process execution where possible; use a fixed internal function map with validated arguments.",
+    "shell_execution": "Do not construct shell commands. Replace with a fixed, argument-safe operation or remove the behavior.",
+    "dynamic_code_execution": "Replace eval/exec with a typed parser or explicit dispatch table; never evaluate untrusted strings.",
+    "dynamic_code_compilation": "Remove runtime compilation of untrusted text; use reviewed, versioned modules.",
+    "dynamic_import": "Replace dynamic imports with a fixed allowlist of modules and capabilities.",
+    "network_access": "Disable outbound access by default; use an audited adapter with explicit destination allowlists and request limits.",
+    "network_connection": "Remove arbitrary connections; route required communication through a constrained, logged adapter.",
+    "remote_access": "Remove remote shell/administration behavior unless separately authorized and isolated.",
+    "unsafe_deserialization": "Replace pickle/marshal with JSON plus strict schema and size validation.",
+    "file_deletion": "Restrict deletion to an explicit workspace allowlist and require a dry-run plus approval.",
+    "directory_deletion": "Avoid recursive deletion; use a reviewed manifest and a narrowly scoped cleanup routine.",
+    "recursive_deletion": "Replace recursive deletion with an allowlisted, reversible cleanup plan.",
+    "file_write": "Restrict writes to designated data directories; use atomic writes and validate destinations.",
+    "permission_change": "Remove runtime permission changes or require a narrowly scoped, reviewed policy.",
+    "ownership_change": "Remove ownership changes from agent-controlled code.",
+    "native_code_access": "Remove native memory access from the agent process; isolate any essential native component separately.",
+    "terminal_control": "Remove pseudo-terminal control; use a constrained text interface.",
+    "process_creation": "Avoid unmanaged child processes; use a supervised task runner with resource limits.",
+    "system_configuration_access": "Remove direct host configuration access and expose only specific approved settings.",
+    "static_parse_error": "Repair syntax first, then repeat static inspection before proposing behavior changes.",
+}
+
+
+def _repair_suggestions(findings: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    suggestions = []
+    seen = set()
+    for finding in findings:
+        signal = finding["signal"]
+        key = (finding["path"], signal)
+        if key in seen:
+            continue
+        seen.add(key)
+        suggestions.append({
+            "path": finding["path"], "line": finding.get("line"),
+            "signal": signal,
+            "suggested_action": REPAIR_GUIDANCE.get(
+                signal, "Review this signal manually and document the intended behavior before changing code."
+            ),
+            "status": "suggestion_only_not_applied",
+        })
+    return suggestions
+
+
 def _verify_events(manifest: dict[str, Any]) -> None:
     previous = "0" * 64
     for index, event in enumerate(manifest.get("events", [])):
@@ -358,6 +403,7 @@ class RehabilitationWorkspace:
                             "signal": RISK_CALLS[name], "detail": f"call {name}()",
                         })
         report = {"created_at": _now(), "method": "python_ast_static_only", "findings": findings,
+                  "repair_suggestions": _repair_suggestions(findings),
                   "interpretation": "Heuristic leads for human review; not proof of malicious intent."}
         manifest["inspections"].append(report)
         _event(manifest, "static_inspection_completed", {
@@ -594,6 +640,7 @@ def self_test() -> None:
         before_hash = _hash_file(original)
         report = lab.inspect(wid)
         assert any(item["signal"] == "process_control" for item in report["findings"])
+        assert any(item["signal"] == "process_control" for item in report["repair_suggestions"])
         repair = lab.replace_file(
             wid, "sample.py", "print('safe candidate')\n",
             description="Remove subprocess invocation from test fixture.",
