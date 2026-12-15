@@ -972,6 +972,17 @@ class MochiRuntime:
         })
         return json.loads(json.dumps(evaluation))
 
+    def memory_for_agent(self, agent_id: str) -> AgentMemory:
+        """Return an owner-scoped memory capability for a known agent identity.
+
+        This is local runtime plumbing. It does not authenticate a remote caller;
+        a future transport must bind this capability to an authenticated session.
+        """
+        key = agent_id.strip() if isinstance(agent_id, str) else ""
+        if not key or key not in self._agents:
+            raise KeyError(f"Unknown agent: {agent_id!r}")
+        return AgentMemory(self.memory, key)
+
     def get_agent_record(self, agent_id: str, *, memory_limit: int = 20) -> dict[str, Any]:
         """Return one agent's identity, recovery timeline, and private memory view."""
         key = agent_id.strip()
