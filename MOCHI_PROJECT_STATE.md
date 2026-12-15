@@ -50,7 +50,9 @@ Mochi must not impose its own identity or objectives on agents. It provides an e
 
 The repository already has an operational internal-state layer in `mochi/internal_state.py` with curiosity, uncertainty, confidence, cognitive load, focus, and readiness estimates. These are derived from explicit task telemetry and are **not an emotional model**. Do not simply rename them as emotions.
 
-The first emotional implementation slice now exists as `mochi/emotions.py` with isolated per-agent storage, explicit emotion intensities, provenance history, and bounded event retention. Regression coverage is in `tests/test_emotions.py`. It is not yet connected to response generation, memory sharing, or automatic emotional inference. Run the test suite before treating this slice as verified.\n\nThe next proposed implementation sequence for emotional development is:
+The first emotional implementation slice now exists as `mochi/emotions.py` with isolated per-agent storage, explicit emotion intensities, provenance history, and bounded event retention. Regression coverage is in `tests/test_emotions.py`. It is not yet connected to response generation, memory sharing, or automatic emotional inference. Run the test suite before treating this slice as verified.
+
+The next proposed implementation sequence for emotional development is:
 
 1. Design a separate per-agent affect record with explicit provenance, rationale, intensity, confidence, timestamp, and bounded persistence.
 2. Define a small set of affective dimensions and rules for mixed, changing, and unknown states.
