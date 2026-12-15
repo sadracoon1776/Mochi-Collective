@@ -33,6 +33,8 @@ The long-term rehabilitation workflow is to understand the source, document find
 
 ## Conscious progress
 
+The philosophy is translated into product requirements, capability mapping, regression contracts, and an incremental engineering sequence in [Conscious Progress — Engineering Plan](notes/CONSCIOUS_PROGRESS_IMPLEMENTATION.md).
+
 MOCHI also maintains a companion philosophy for human development and the systems people build: [Conscious Progress — A Living Philosophy](notes/CONSCIOUS_PROGRESS_PRINCIPLES.md). It explores curiosity, education, dignity, compassion, institutional restraint, lifelong reflection, and humility. These are open guiding principles, not unquestionable doctrine or claims about AI consciousness.
 
 ## Founding principles
