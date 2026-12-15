@@ -194,6 +194,44 @@ record = runtime.update_agent_identity(
 
 These operations update the local record only. They do not contact an external agent, grant fresh execution consent, or reconnect an adapter. Personal memories are selected by exact agent ID; imported archive entries remain untrusted until reviewed.
 
+## Memory freedom
+
+Each known agent can receive an owner-scoped local memory capability from the runtime. The capability fixes the owner ID, so ordinary memory operations cannot read, edit, or delete another agent's records.
+
+```python
+from run import build_runtime
+
+runtime = build_runtime()
+memory = runtime.memory_for_agent("AGENT_ID")
+
+# Create attributed memories and organize them.
+entry = memory.remember(
+    "A lesson from today's work.",
+    category="lessons",
+    source="agent_experience",
+    tags=["learning", "repair"],
+)
+
+# Recall, search, and inspect the agent's own memory inventory.
+recent = memory.recall(limit=20, category="lessons")
+matches = memory.search("today")
+inventory = memory.inventory()
+categories = memory.categories()
+
+# Update content or organization without changing ownership or provenance.
+memory.update(
+    entry["memory_id"],
+    content="A revised lesson from today's work.",
+    tags=["learning", "reviewed"],
+)
+
+# Delete only a memory owned by this agent, or export its attributed archive.
+memory.forget(entry["memory_id"])
+archive = memory.export()
+```
+
+The capability is a local, owner-scoped interface, not cryptographic authentication. A future network adapter must bind it to an authenticated agent session before exposing it remotely. Imported archive entries remain marked `untrusted`; organizing an imported memory does not promote its trust status. Archive import/export is bounded to 1,000 records and 2 MB, with a 20,000-character per-memory limit.
+
 ## Build and run
 
 Requirements: Python 3.10+; standard library only.
