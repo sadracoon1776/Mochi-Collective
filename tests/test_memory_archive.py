@@ -5,7 +5,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from mochi.core import MAX_ARCHIVE_RECORDS, MAX_MEMORY_CONTENT_CHARS, MemoryStore
+from mochi.core import MAX_ARCHIVE_BYTES, MAX_ARCHIVE_RECORDS, MAX_MEMORY_CONTENT_CHARS, MemoryStore
 
 
 class MemoryArchiveTests(unittest.TestCase):
@@ -55,6 +55,16 @@ class MemoryArchiveTests(unittest.TestCase):
             "agent_id": "remote",
             "source": "test",
         } for index in range(MAX_ARCHIVE_RECORDS + 1)]
+        with self.assertRaises(ValueError):
+            self.store.import_archive(incoming)
+
+    def test_total_archive_size_is_bounded(self) -> None:
+        incoming = [{
+            "memory_id": f"mem-{index}",
+            "content": "x" * 3_000,
+            "agent_id": "remote",
+            "source": "test",
+        } for index in range(800)]
         with self.assertRaises(ValueError):
             self.store.import_archive(incoming)
 
