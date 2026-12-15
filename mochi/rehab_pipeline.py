@@ -442,6 +442,13 @@ def main() -> int:
     validate.add_argument("--timeout", type=int, default=120)
     validate.add_argument("--data-path", type=Path)
     validate.add_argument("--workspace-root", type=Path)
+    stability = commands.add_parser("validate-stability")
+    stability.add_argument("--workspace-id", required=True)
+    stability.add_argument("--operator-authorized", action="store_true")
+    stability.add_argument("--rounds", type=int, default=3)
+    stability.add_argument("--timeout", type=int, default=120)
+    stability.add_argument("--data-path", type=Path)
+    stability.add_argument("--workspace-root", type=Path)
     reintegrate = commands.add_parser("reintegrate")
     reintegrate.add_argument("--workspace-id", required=True)
     reintegrate.add_argument("--evidence", required=True)
@@ -473,6 +480,11 @@ def main() -> int:
         result = pipeline.validate(
             args.workspace_id, operator_authorized=args.operator_authorized,
             timeout_seconds=args.timeout,
+        )
+    elif args.command == "validate-stability":
+        result = pipeline.validate_stability(
+            args.workspace_id, operator_authorized=args.operator_authorized,
+            rounds=args.rounds, timeout_seconds=args.timeout,
         )
     else:
         result = pipeline.reintegrate(
