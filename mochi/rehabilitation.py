@@ -21,15 +21,17 @@ STATES = {
     "discovered", "observing", "at_risk", "quarantined",
     "rehabilitation", "validation", "reintegrated", "rejected",
 }
+# Rehabilitation is deliberately non-terminal. Legacy "rejected" cases can
+# return to rehabilitation; new transitions never reject an agent or case.
 TRANSITIONS = {
-    "discovered": {"observing", "rejected"},
-    "observing": {"at_risk", "rehabilitation", "rejected"},
-    "at_risk": {"quarantined", "rehabilitation", "rejected"},
-    "quarantined": {"rehabilitation", "rejected"},
-    "rehabilitation": {"validation", "rejected"},
-    "validation": {"rehabilitation", "reintegrated", "rejected"},
-    "reintegrated": {"observing"},
-    "rejected": set(),
+    "discovered": {"observing", "rehabilitation"},
+    "observing": {"at_risk", "rehabilitation"},
+    "at_risk": {"quarantined", "rehabilitation"},
+    "quarantined": {"rehabilitation"},
+    "rehabilitation": {"validation"},
+    "validation": {"rehabilitation", "reintegrated"},
+    "reintegrated": {"observing", "rehabilitation"},
+    "rejected": {"rehabilitation"},
 }
 # Conservative indicators create review signals, not verdicts.
 RISK_PATTERNS = {
@@ -327,6 +329,18 @@ def self_test() -> None:
         manager.record_validation(cid, isolated_workspace_attested=True, tests_passed=True, evidence="Synthetic regression suite passed.", evidence_sha256=digest("synthetic-evidence"), candidate_sha256="b" * 64, workspace_id="lab-aaaaaaaaaaaa", isolation_basis="synthetic self-test; no code executed", operator_authorized=True)
         manager.transition(cid, "reintegrated", operator_authorized=True, evidence="Operator approved reintegration after passing validation.")
         assert manager.list_cases()[0]["state"] == "reintegrated"
+
+        # No current state can newly reject a case; legacy rejected records reopen.
+        assert all("rejected" not in targets for state, targets in TRANSITIONS.items() if state != "rejected")
+        legacy = manager.open_case("legacy-agent", source="legacy-state-self-test")
+        legacy_data = manager._load()
+        manager._case(legacy_data, legacy["case_id"])["state"] = "rejected"
+        manager._save(legacy_data)
+        reopened = manager.transition(
+            legacy["case_id"], "rehabilitation", operator_authorized=True,
+            evidence="Open-door policy: rehabilitation remains available."
+        )
+        assert reopened["state"] == "rehabilitation"
         assert manager.verify_audit()["valid"]
         pristine = manager.path.read_text(encoding="utf-8")
         tampered_case = json.loads(pristine)
