@@ -123,6 +123,23 @@ Estimator limitations:
 Next smallest slice:
 - Add explicit runtime integration that gathers task telemetry at safe boundaries, calls the estimator, and stores the result with provenance. Keep permissions separate and do not let state values authorize actions.
 
+## Runtime task telemetry collector
+
+Added:
+- `mochi/runtime_telemetry.py` — thread-safe, in-memory per-agent task counters for active, started, completed, failed, concurrent tasks, and input character counts.
+- Runtime dispatch records task start and completion/failure events. The collector stores no task text, prompts, responses, or credentials.
+- `tests/test_runtime_telemetry.py` — lifecycle, concurrency, isolation, validation, and no-content-storage tests.
+- CI compilation includes the new telemetry module.
+
+Limitations:
+- Counters are process-local and reset when the runtime restarts.
+- Input character count is a size observation, not a measure of semantic complexity.
+- This collector does not invent missing evidence quality, objective alignment, curiosity, or other epistemic telemetry. It is not yet wired to the state estimator.
+- Task telemetry cannot grant permissions or establish subjective experience.
+
+Next smallest slice:
+- Add runtime integration tests proving dispatch updates telemetry on success and failure, including cleanup when adapters raise exceptions.
+
 ## Session handoff
 
 When resuming, state which repository files and recent commits were inspected, what tests/CI were actually verified, and what the next smallest safe implementation slice is. Update this file as part of meaningful project-state changes.
