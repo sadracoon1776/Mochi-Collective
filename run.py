@@ -57,17 +57,25 @@ def command_status(_: argparse.Namespace) -> int:
 
 def command_demo(_: argparse.Namespace) -> int:
     runtime = build_runtime()
+    demo_identity = {
+        "name": "Mochi Demo Agent",
+        "role": "runtime verification",
+        "specialization": "local demonstration",
+    }
+    runtime.introduce_agent(
+        agent_id="local-demo",
+        identity=demo_identity,
+        declared_capabilities=["text_generation"],
+    )
+    evaluation = runtime.evaluate_agent("local-demo")
+    if evaluation["bounded_connection_possible"] is not True:
+        raise RuntimeError("Local demo agent did not pass bounded metadata evaluation.")
     runtime.register_agent(
         agent_id="local-demo",
-        identity={
-            "name": "Mochi Demo Agent",
-            "role": "runtime verification",
-            "specialization": "local demonstration",
-        },
+        identity=demo_identity,
         adapter=LocalDemoAdapter(),
         consent=True,
         operator_authorized=True,
-        capabilities=["text_generation"],
     )
     result = runtime.dispatch(
         "local-demo",
@@ -99,10 +107,17 @@ def command_self_test(_: argparse.Namespace) -> int:
         validated = MachineProtocol.validate(message)
         assert validated["trust"] == "untrusted"
 
+        blocked_identity = {"name": "Blocked Agent"}
+        runtime.introduce_agent(
+            agent_id="blocked",
+            identity=blocked_identity,
+            declared_capabilities=["text_generation"],
+        )
+        runtime.evaluate_agent("blocked")
         try:
             runtime.register_agent(
                 agent_id="blocked",
-                identity={"name": "Blocked Agent"},
+                identity=blocked_identity,
                 adapter=LocalDemoAdapter(),
                 consent=False,
                 operator_authorized=True,
@@ -128,6 +143,20 @@ def command_self_test(_: argparse.Namespace) -> int:
             pass
         else:
             raise AssertionError("Unauthorized lesson review was not blocked.")
+
+        # No agent may skip introduction and evaluation.
+        expect_direct_registration_blocked = False
+        try:
+            runtime.register_agent(
+                agent_id="skip-lifecycle",
+                identity={"name": "Skip Lifecycle"},
+                adapter=LocalDemoAdapter(),
+                consent=True,
+                operator_authorized=True,
+            )
+        except ValueError:
+            expect_direct_registration_blocked = True
+        assert expect_direct_registration_blocked
 
         # Lifecycle: default declaration -> metadata evaluation -> gated registration.
         introduced = runtime.introduce_agent(
@@ -244,13 +273,20 @@ def command_self_test(_: argparse.Namespace) -> int:
         runtime.memory.remember("Self-test memory entry.", category="test")
         assert runtime.memory.recall(category="test")[0]["content"] == "Self-test memory entry."
 
+        test_identity = {"name": "Test Agent", "role": "verifier"}
+        runtime.introduce_agent(
+            agent_id="test-agent",
+            identity=test_identity,
+            declared_capabilities=["text_generation"],
+        )
+        test_evaluation = runtime.evaluate_agent("test-agent")
+        assert test_evaluation["bounded_connection_possible"] is True
         runtime.register_agent(
             agent_id="test-agent",
-            identity={"name": "Test Agent", "role": "verifier"},
+            identity=test_identity,
             adapter=LocalDemoAdapter(),
             consent=True,
             operator_authorized=True,
-            capabilities=["text_generation"],
         )
         result = runtime.dispatch("test-agent", "Return the test acknowledgement.")
         assert result["status"] == "completed"
@@ -261,7 +297,7 @@ def command_self_test(_: argparse.Namespace) -> int:
 
     print("PASS: MOCHI/1.0 message validation")
     print("PASS: consent and operator-authorization gates")
-    print("PASS: introduce/evaluate/register lifecycle and capability boundaries")
+    print("PASS: every agent must pass introduce/evaluate/register lifecycle")
     print("PASS: failed evaluations, identity substitution, and capability expansion blocked")
     print("PASS: reviewed lesson lifecycle")
     print("PASS: persistent memory read/write")
