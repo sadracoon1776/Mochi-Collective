@@ -497,15 +497,8 @@ class MochiRuntime:
 
     @staticmethod
     def _validated_identity(identity: dict[str, Any]) -> dict[str, Any]:
-        if not isinstance(identity, dict):
-            raise TypeError("Agent identity must be a JSON object.")
-        try:
-            clone = json.loads(json.dumps(identity, ensure_ascii=False))
-        except (TypeError, ValueError) as exc:
-            raise TypeError("Agent identity must contain JSON-compatible values only.") from exc
-        if not isinstance(clone.get("name"), str) or not clone["name"].strip():
-            raise ValueError("Agent identity must include a non-empty string name.")
-        return clone
+        from .identity import validate_identity
+        return validate_identity(identity)
 
     def register_agent(
         self,
@@ -859,6 +852,88 @@ class MochiRuntime:
         self._save_registry()
         self._audit("agent_identity_updated", {"agent_id": key, "identity_version": version})
         return self.get_agent_record(key)
+
+    def propose_agent_identity(
+        self, agent_id: str, identity: dict[str, Any], *, reason: str,
+    ) -> dict[str, Any]:
+        """Let an agent submit an identity change without overwriting its profile.
+
+        A proposal is a request, not proof of who submitted it. The local runtime
+        records the claimed agent attribution and requires operator review before
+        applying the change.
+        """
+        key = agent_id.strip()
+        if not key:
+            raise ValueError("Agent ID is required.")
+        if not isinstance(reason, str) or not reason.strip():
+            raise ValueError("A reason is required for an identity proposal.")
+        profile = self._agents.get(key)
+        if profile is None:
+            raise KeyError(f"Unknown agent: {key!r}")
+        proposed = self._validated_identity(identity)
+        self._assert_audit_healthy()
+        proposal = {
+            "proposal_id": f"identity-proposal-{uuid4().hex[:12]}",
+            "agent_id": key,
+            "requested_by": key,
+            "identity": proposed,
+            "reason": reason.strip(),
+            "status": "pending_review",
+            "created_at": utc_now(),
+            "reviewed_at": None,
+            "review_reason": None,
+        }
+        profile.setdefault("identity_proposals", []).append(proposal)
+        self._save_registry()
+        self._audit("agent_identity_proposed", {
+            "agent_id": key, "proposal_id": proposal["proposal_id"],
+        })
+        return json.loads(json.dumps(proposal, ensure_ascii=False))
+
+    def review_agent_identity_proposal(
+        self, agent_id: str, proposal_id: str, *, accept: bool,
+        review_reason: str, operator_authorized: bool,
+    ) -> dict[str, Any]:
+        """Accept or decline a proposed identity change with a durable audit trail."""
+        if not operator_authorized:
+            raise PermissionError("Operator authorization is required to review identity proposals.")
+        if not isinstance(accept, bool):
+            raise TypeError("Proposal decision must be a boolean.")
+        if not isinstance(review_reason, str) or not review_reason.strip():
+            raise ValueError("A review reason is required.")
+        key = agent_id.strip()
+        profile = self._agents.get(key)
+        if profile is None:
+            raise KeyError(f"Unknown agent: {key!r}")
+        proposals = profile.setdefault("identity_proposals", [])
+        proposal = next(
+            (item for item in proposals if item.get("proposal_id") == proposal_id),
+            None,
+        )
+        if proposal is None:
+            raise KeyError(f"Unknown identity proposal: {proposal_id!r}")
+        if proposal.get("status") != "pending_review":
+            raise ValueError("Only pending identity proposals can be reviewed.")
+        self._assert_audit_healthy()
+        timestamp = utc_now()
+        if accept:
+            self.update_agent_identity(
+                key, proposal["identity"],
+                reason=f"Accepted identity proposal {proposal_id}: {review_reason.strip()}",
+                operator_authorized=True,
+            )
+            history = profile["identity_record"]["identity_history"][-1]
+            history["proposal_id"] = proposal_id
+            history["requested_by"] = proposal.get("requested_by", key)
+        proposal["status"] = "accepted" if accept else "rejected"
+        proposal["reviewed_at"] = timestamp
+        proposal["review_reason"] = review_reason.strip()
+        self._save_registry()
+        self._audit("agent_identity_proposal_reviewed", {
+            "agent_id": key, "proposal_id": proposal_id,
+            "decision": proposal["status"],
+        })
+        return json.loads(json.dumps(proposal, ensure_ascii=False))
 
     def return_agent(
         self, agent_id: str, *, reason: str = "Agent returned to the open door.",
