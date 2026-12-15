@@ -600,6 +600,16 @@ def self_test() -> None:
         lab.approve_repair(wid, repair["repair_id"], operator_authorized=True,
                            approval_reason="Synthetic test approval.")
         assert _hash_file(original) == before_hash
+        manifest_path = folder / "workspace.json"
+        tampered_manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        tampered_manifest["events"][0]["details"]["file_count"] = 999
+        manifest_path.write_text(json.dumps(tampered_manifest), encoding="utf-8")
+        try:
+            lab.inspect(wid)
+        except ValueError:
+            pass
+        else:
+            raise AssertionError("Tampered workspace audit history was accepted.")
         try:
             lab.replace_file(wid, "../escape.py", "x", description="bad", operator_authorized=True)
         except ValueError:
