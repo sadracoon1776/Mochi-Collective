@@ -60,9 +60,14 @@ class RehabilitationPipeline:
             linked = [lesson for lesson in lessons if any(f"candidate_sha256={value}" in str(lesson.get("evidence", "")) for value in hashes)]
             if not linked:
                 continue
-            findings = [finding for payload in payloads if payload.get("artifact_type") == "static_inspection" for finding in payload.get("findings", [])]
-            proposals = [payload for payload in payloads if payload.get("artifact_type") == "repair_proposed"]
-            failed = any(payload.get("artifact_type") == "restricted_test_evidence" and not payload.get("passed") for payload in payloads)
+            findings = [finding for artifact in artifacts if isinstance(artifact, dict)
+                        and artifact.get("artifact_type") == "static_inspection"
+                        for finding in artifact.get("payload", {}).get("findings", [])]
+            proposals = [artifact.get("payload", {}) for artifact in artifacts if isinstance(artifact, dict)
+                         and artifact.get("artifact_type") == "repair_proposed"]
+            failed = any(artifact.get("artifact_type") == "restricted_test_evidence"
+                         and not artifact.get("payload", {}).get("passed")
+                         for artifact in artifacts if isinstance(artifact, dict))
             for proposal in proposals:
                 for finding in [item for item in findings if item.get("path") == proposal.get("path")]:
                     signal = str(finding.get("signal", "unknown"))
