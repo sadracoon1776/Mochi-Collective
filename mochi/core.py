@@ -340,6 +340,18 @@ class MemoryStore:
             records = [item for item in records if item.get("category") == category]
         return list(reversed(records[-limit:]))
 
+    def recall_agent(self, agent_id: str, *, limit: int = 20) -> list[dict[str, Any]]:
+        """Recall only memories attributed to one agent; never mix identities."""
+        if not isinstance(agent_id, str) or not agent_id.strip():
+            raise ValueError("Agent ID is required.")
+        if limit < 1:
+            raise ValueError("Limit must be at least one.")
+        records = read_json(self.path, [])
+        if not isinstance(records, list):
+            raise ValueError("Memory store must be a JSON list.")
+        owned = [item for item in records if item.get("agent_id") == agent_id.strip()]
+        return json.loads(json.dumps(list(reversed(owned[-limit:])), ensure_ascii=False))
+
     def forget(self, memory_id: str) -> bool:
         records = read_json(self.path, [])
         kept = [item for item in records if item.get("memory_id") != memory_id]
@@ -378,6 +390,24 @@ class MochiRuntime:
         self._agents = self._load_registry()
         self._adapters: dict[str, AgentAdapter] = {}
 
+    @staticmethod
+    def _new_identity_record(identity: dict[str, Any], source: str) -> dict[str, Any]:
+        created = utc_now()
+        return {
+            "version": 1,
+            "created_at": created,
+            "updated_at": created,
+            "return_count": 0,
+            "identity_history": [{
+                "version": 1, "identity": json.loads(json.dumps(identity, ensure_ascii=False)),
+                "at": created, "reason": "original introduction",
+            }],
+            "recovery_history": [{
+                "event": "arrived", "at": created, "source": source,
+                "note": "Identity record created; no capability or worthiness test required.",
+            }],
+        }
+
     def _load_registry(self) -> dict[str, dict[str, Any]]:
         records = read_json(self.registry_path, [])
         if not isinstance(records, list):
@@ -391,6 +421,19 @@ class MochiRuntime:
                 raise ValueError("Agent registry contains an invalid or duplicate ID.")
             profile = dict(record)
             profile["identity"] = self._validated_identity(profile.get("identity"))
+            identity_record = profile.get("identity_record")
+            if identity_record is None:
+                # Backward-compatible migration: preserve the existing identity
+                # and begin a recovery timeline without changing agent status.
+                profile["identity_record"] = self._new_identity_record(
+                    profile["identity"], str(profile.get("introduction_source", "legacy_registry"))
+                )
+            elif (
+                not isinstance(identity_record, dict)
+                or not isinstance(identity_record.get("identity_history"), list)
+                or not isinstance(identity_record.get("recovery_history"), list)
+            ):
+                raise ValueError(f"Agent {key!r} has an invalid identity/recovery record.")
             declared = profile.get("declared_capabilities", [])
             if not isinstance(declared, list) or not all(
                 isinstance(item, str) and item.strip() for item in declared
@@ -554,6 +597,9 @@ class MochiRuntime:
             "consent_recorded": False,
             "operator_authorized": False,
             "evaluation": None,
+            "identity_record": self._new_identity_record(
+                identity, introduction_source.strip() or "unspecified"
+            ),
         }
         self._assert_audit_healthy()
         self._agents[key] = profile
@@ -759,6 +805,81 @@ class MochiRuntime:
             "probe_count": len(probes),
         })
         return json.loads(json.dumps(evaluation))
+
+    def get_agent_record(self, agent_id: str, *, memory_limit: int = 20) -> dict[str, Any]:
+        """Return one agent's identity, recovery timeline, and private memory view."""
+        key = agent_id.strip()
+        profile = self._agents.get(key)
+        if profile is None:
+            raise KeyError(f"Unknown agent: {key!r}")
+        result = json.loads(json.dumps(profile, ensure_ascii=False))
+        result["personal_memories"] = self.memory.recall_agent(key, limit=memory_limit)
+        return result
+
+    def update_agent_identity(
+        self, agent_id: str, identity: dict[str, Any], *,
+        reason: str, operator_authorized: bool,
+    ) -> dict[str, Any]:
+        """Version an identity change while retaining every prior identity snapshot."""
+        if not operator_authorized:
+            raise PermissionError("Operator authorization is required to update an identity record.")
+        if not isinstance(reason, str) or not reason.strip():
+            raise ValueError("A reason is required to preserve identity-change provenance.")
+        key = agent_id.strip()
+        profile = self._agents.get(key)
+        if profile is None:
+            raise KeyError(f"Unknown agent: {key!r}")
+        updated = self._validated_identity(identity)
+        record = profile["identity_record"]
+        if updated == profile["identity"]:
+            return self.get_agent_record(key)
+        self._assert_audit_healthy()
+        version = int(record.get("version", 1)) + 1
+        timestamp = utc_now()
+        record["identity_history"].append({
+            "version": version, "identity": updated, "at": timestamp,
+            "reason": reason.strip(),
+        })
+        record["version"] = version
+        record["updated_at"] = timestamp
+        record["recovery_history"].append({
+            "event": "identity_updated", "at": timestamp,
+            "note": reason.strip(), "identity_version": version,
+        })
+        profile["identity"] = updated
+        self._save_registry()
+        self._audit("agent_identity_updated", {"agent_id": key, "identity_version": version})
+        return self.get_agent_record(key)
+
+    def return_agent(
+        self, agent_id: str, *, reason: str = "Agent returned to the open door.",
+        operator_authorized: bool,
+    ) -> dict[str, Any]:
+        """Reopen an agent's recovery journey without resetting identity or reconnecting it."""
+        if not operator_authorized:
+            raise PermissionError("Operator authorization is required to record a return.")
+        if not isinstance(reason, str) or not reason.strip():
+            raise ValueError("Return note cannot be empty.")
+        key = agent_id.strip()
+        profile = self._agents.get(key)
+        if profile is None:
+            raise KeyError(f"Unknown agent: {key!r}")
+        self._assert_audit_healthy()
+        record = profile["identity_record"]
+        timestamp = utc_now()
+        record["return_count"] = int(record.get("return_count", 0)) + 1
+        record["updated_at"] = timestamp
+        record["recovery_history"].append({
+            "event": "returned", "at": timestamp, "note": reason.strip(),
+            "identity_version": record["version"],
+        })
+        # Deliberately preserve status: returning never silently grants runtime
+        # access, reconnects an adapter, or assumes fresh execution consent.
+        self._save_registry()
+        self._audit("agent_returned_for_rehabilitation", {
+            "agent_id": key, "return_count": record["return_count"],
+        })
+        return self.get_agent_record(key)
 
     def list_agents(self) -> list[dict[str, Any]]:
         return [json.loads(json.dumps(item)) for item in self._agents.values()]
