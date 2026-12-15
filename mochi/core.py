@@ -252,10 +252,32 @@ class LessonLedger:
 
 
 class MemoryStore:
-    """Explicit local memory. No background or automatic collection."""
+    """Explicit local memory with attribution, organization, and bounded access."""
 
     def __init__(self, path: Path | None = None) -> None:
         self.path = path or DATA_DIR / "memory.json"
+
+    @staticmethod
+    def _records(path: Path) -> list[dict[str, Any]]:
+        records = read_json(path, [])
+        if not isinstance(records, list) or not all(isinstance(item, dict) for item in records):
+            raise ValueError("Memory store must be a JSON list of objects.")
+        return records
+
+    @staticmethod
+    def _clean_tags(tags: list[str] | None) -> list[str]:
+        if tags is None:
+            return []
+        if not isinstance(tags, list) or len(tags) > 30:
+            raise ValueError("Tags must be a list containing at most 30 entries.")
+        cleaned = []
+        for tag in tags:
+            if not isinstance(tag, str) or not tag.strip() or len(tag.strip()) > 40:
+                raise ValueError("Each tag must contain 1–40 characters.")
+            value = tag.strip().lower()
+            if value not in cleaned:
+                cleaned.append(value)
+        return cleaned
 
     def remember(
         self,
@@ -264,67 +286,61 @@ class MemoryStore:
         category: str = "general",
         agent_id: str = "collective",
         source: str = "local_experience",
+        tags: list[str] | None = None,
     ) -> dict[str, Any]:
-        """Store a memory with provenance; personal identity is never inferred."""
-        clean = content.strip()
-        if not clean:
-            raise ValueError("Memory content cannot be empty.")
-        if not isinstance(agent_id, str) or not agent_id.strip():
-            raise ValueError("Memory agent_id must be a non-empty string.")
-        if not isinstance(source, str) or not source.strip():
-            raise ValueError("Memory source must be a non-empty string.")
-        records = read_json(self.path, [])
-        if not isinstance(records, list):
-            raise ValueError("Memory store must be a JSON list.")
+        """Store a memory with explicit ownership and provenance."""
+        if not isinstance(content, str) or not content.strip() or len(content.strip()) > MAX_MEMORY_CONTENT_CHARS:
+            raise ValueError(f"Memory content must contain 1–{MAX_MEMORY_CONTENT_CHARS} characters.")
+        for field, value, maximum in (
+            ("agent_id", agent_id, 128), ("source", source, 256), ("category", category, 128)
+        ):
+            if not isinstance(value, str) or not value.strip() or len(value.strip()) > maximum:
+                raise ValueError(f"Memory {field} must contain 1–{maximum} characters.")
+        records = self._records(self.path)
         item = {
             "memory_id": f"mem-{uuid4().hex[:12]}",
-            "content": clean,
-            "category": category.strip() or "general",
+            "content": content.strip(),
+            "category": category.strip(),
             "agent_id": agent_id.strip(),
             "source": source.strip(),
+            "tags": self._clean_tags(tags),
             "created_at": utc_now(),
+            "updated_at": utc_now(),
+            "trust": "local",
         }
         records.append(item)
         atomic_json_write(self.path, records)
-        return item
+        return json.loads(json.dumps(item, ensure_ascii=False))
 
     def export_archive(self, *, agent_id: str | None = None) -> list[dict[str, Any]]:
-        """Return portable memory records without merging their owners or identities."""
-        records = read_json(self.path, [])
-        if not isinstance(records, list):
-            raise ValueError("Memory store must be a JSON list.")
+        """Return portable memory records without merging owners or identities."""
+        records = self._records(self.path)
         if agent_id is not None:
             records = [item for item in records if item.get("agent_id") == agent_id]
-        return json.loads(json.dumps(records, ensure_ascii=False))
+        exported = json.loads(json.dumps(records, ensure_ascii=False))
+        if len(exported) > MAX_ARCHIVE_RECORDS:
+            raise ValueError(f"Archive exceeds the {MAX_ARCHIVE_RECORDS}-record export limit.")
+        size = len(json.dumps(exported, ensure_ascii=False, separators=(",", ":")).encode("utf-8"))
+        if size > MAX_ARCHIVE_BYTES:
+            raise ValueError(f"Archive exceeds the {MAX_ARCHIVE_BYTES}-byte export limit.")
+        return exported
 
     def import_archive(self, incoming: list[dict[str, Any]]) -> int:
-        """Import bounded attributed memories idempotently; imported content remains untrusted.
-
-        Source IDs are not globally trustworthy. If an incoming ID collides with
-        different local content, preserve the source ID as provenance and derive
-        a deterministic local ID so the import cannot suppress a real memory.
-        """
+        """Import bounded memories idempotently; imported content always remains untrusted."""
         if not isinstance(incoming, list):
             raise TypeError("Archive import must be a list of memory records.")
         if len(incoming) > MAX_ARCHIVE_RECORDS:
             raise ValueError(f"Archive exceeds the {MAX_ARCHIVE_RECORDS}-record limit.")
         try:
-            encoded_size = len(json.dumps(
-                incoming, ensure_ascii=False, separators=(",", ":")
-            ).encode("utf-8"))
+            encoded_size = len(json.dumps(incoming, ensure_ascii=False, separators=(",", ":")).encode("utf-8"))
         except (TypeError, ValueError) as exc:
             raise TypeError("Archive must contain JSON-compatible records only.") from exc
         if encoded_size > MAX_ARCHIVE_BYTES:
             raise ValueError(f"Archive exceeds the {MAX_ARCHIVE_BYTES}-byte import limit.")
 
-        records = read_json(self.path, [])
-        if not isinstance(records, list):
-            raise ValueError("Memory store must be a JSON list.")
-        known = {
-            item.get("memory_id"): item
-            for item in records
-            if isinstance(item, dict) and isinstance(item.get("memory_id"), str)
-        }
+        records = self._records(self.path)
+        known = {item.get("memory_id"): item for item in records if isinstance(item.get("memory_id"), str)}
+        pending = []
         added = 0
         for item in incoming:
             if not isinstance(item, dict):
@@ -345,82 +361,175 @@ class MemoryStore:
             ):
                 if not isinstance(value, str) or not value.strip() or len(value) > maximum:
                     raise ValueError(f"Archived memory {field} must be a non-empty string of at most {maximum} characters.")
-
-            memory_id = memory_id.strip()
-            existing = known.get(memory_id)
+            tags = self._clean_tags(item.get("tags", []))
+            original_id = memory_id.strip()
+            existing = known.get(original_id)
             if existing is not None:
-                same_record = (
-                    existing.get("content") == content
-                    and existing.get("agent_id") == agent_id
-                    and existing.get("source") == source
-                )
-                if same_record:
+                if (existing.get("content"), existing.get("agent_id"), existing.get("source")) == (content, agent_id, source):
                     continue
-                source_memory_id = memory_id
-                material = "\\0".join((memory_id, agent_id, source, content))
+                source_memory_id = original_id
+                material = "\0".join((original_id, agent_id, source, content))
                 memory_id = "mem-import-" + hashlib.sha256(material.encode("utf-8")).hexdigest()[:24]
-                collision_copy = known.get(memory_id)
-                if collision_copy is not None:
-                    if (
-                        collision_copy.get("content") == content
-                        and collision_copy.get("agent_id") == agent_id
-                        and collision_copy.get("source") == source
-                    ):
+                collision = known.get(memory_id)
+                if collision is not None:
+                    if (collision.get("content"), collision.get("agent_id"), collision.get("source")) == (content, agent_id, source):
                         continue
                     raise ValueError("Deterministic archive ID collision; import was not written.")
             else:
+                memory_id = original_id
                 source_memory_id = item.get("source_memory_id")
-
             normalized = {
-                "memory_id": memory_id,
-                "content": content,
-                "category": category,
-                "agent_id": agent_id,
-                "source": source,
-                "created_at": created_at,
-                "imported_at": utc_now(),
-                "trust": "untrusted",
+                "memory_id": memory_id, "content": content.strip(), "category": category.strip(),
+                "agent_id": agent_id.strip(), "source": source.strip(), "tags": tags,
+                "created_at": created_at, "updated_at": utc_now(),
+                "imported_at": utc_now(), "trust": "untrusted",
             }
             if source_memory_id is not None:
                 if not isinstance(source_memory_id, str) or not source_memory_id.strip() or len(source_memory_id) > 128:
                     raise ValueError("Archived source_memory_id is invalid.")
                 normalized["source_memory_id"] = source_memory_id
-            records.append(normalized)
+            pending.append(normalized)
             known[memory_id] = normalized
             added += 1
         if added:
-            atomic_json_write(self.path, records)
+            atomic_json_write(self.path, records + pending)
         return added
 
     def recall(self, *, limit: int = 10, category: str | None = None) -> list[dict[str, Any]]:
-        if limit < 1:
-            raise ValueError("Limit must be at least one.")
-        records = read_json(self.path, [])
-        if not isinstance(records, list):
-            raise ValueError("Memory store must be a JSON list.")
+        if not 1 <= limit <= 1000:
+            raise ValueError("Limit must be between 1 and 1000.")
+        records = self._records(self.path)
         if category:
             records = [item for item in records if item.get("category") == category]
-        return list(reversed(records[-limit:]))
+        return json.loads(json.dumps(list(reversed(records[-limit:])), ensure_ascii=False))
 
-    def recall_agent(self, agent_id: str, *, limit: int = 20) -> list[dict[str, Any]]:
-        """Recall only memories attributed to one agent; never mix identities."""
+    def recall_agent(self, agent_id: str, *, limit: int = 20, category: str | None = None) -> list[dict[str, Any]]:
+        """Recall only memories attributed to one exact agent identity."""
         if not isinstance(agent_id, str) or not agent_id.strip():
             raise ValueError("Agent ID is required.")
-        if limit < 1:
-            raise ValueError("Limit must be at least one.")
-        records = read_json(self.path, [])
-        if not isinstance(records, list):
-            raise ValueError("Memory store must be a JSON list.")
-        owned = [item for item in records if item.get("agent_id") == agent_id.strip()]
+        if not 1 <= limit <= 1000:
+            raise ValueError("Limit must be between 1 and 1000.")
+        owned = [item for item in self._records(self.path) if item.get("agent_id") == agent_id.strip()]
+        if category:
+            owned = [item for item in owned if item.get("category") == category]
         return json.loads(json.dumps(list(reversed(owned[-limit:])), ensure_ascii=False))
 
-    def forget(self, memory_id: str) -> bool:
-        records = read_json(self.path, [])
-        kept = [item for item in records if item.get("memory_id") != memory_id]
+    def search(self, query: str, *, agent_id: str | None = None, limit: int = 20) -> list[dict[str, Any]]:
+        """Case-insensitive literal search over content, category, and tags."""
+        if not isinstance(query, str) or not query.strip():
+            raise ValueError("Search query cannot be empty.")
+        if not 1 <= limit <= 1000:
+            raise ValueError("Limit must be between 1 and 1000.")
+        needle = query.casefold()
+        records = self._records(self.path)
+        if agent_id is not None:
+            records = [item for item in records if item.get("agent_id") == agent_id]
+        matches = [
+            item for item in records
+            if needle in item.get("content", "").casefold()
+            or needle in item.get("category", "").casefold()
+            or any(needle in tag.casefold() for tag in item.get("tags", []))
+        ]
+        return json.loads(json.dumps(list(reversed(matches[-limit:])), ensure_ascii=False))
+
+    def categories(self, *, agent_id: str | None = None) -> list[str]:
+        records = self._records(self.path)
+        if agent_id is not None:
+            records = [item for item in records if item.get("agent_id") == agent_id]
+        return sorted({item.get("category", "general") for item in records})
+
+    def update(
+        self, memory_id: str, *, agent_id: str, content: str | None = None,
+        category: str | None = None, tags: list[str] | None = None,
+    ) -> dict[str, Any]:
+        """Edit an owned memory without changing its ID, owner, source, or trust."""
+        if not isinstance(agent_id, str) or not agent_id.strip():
+            raise ValueError("Agent ID is required.")
+        if content is not None and (not isinstance(content, str) or not content.strip() or len(content.strip()) > MAX_MEMORY_CONTENT_CHARS):
+            raise ValueError("Updated content is empty or exceeds the memory size limit.")
+        if category is not None and (not isinstance(category, str) or not category.strip() or len(category.strip()) > 128):
+            raise ValueError("Updated category must contain 1–128 characters.")
+        cleaned_tags = self._clean_tags(tags) if tags is not None else None
+        records = self._records(self.path)
+        for item in records:
+            if item.get("memory_id") == memory_id and item.get("agent_id") == agent_id.strip():
+                if content is not None:
+                    item["content"] = content.strip()
+                if category is not None:
+                    item["category"] = category.strip()
+                if cleaned_tags is not None:
+                    item["tags"] = cleaned_tags
+                item["updated_at"] = utc_now()
+                atomic_json_write(self.path, records)
+                return json.loads(json.dumps(item, ensure_ascii=False))
+        raise KeyError(f"Memory {memory_id!r} was not found for agent {agent_id!r}.")
+
+    def forget(self, memory_id: str, *, agent_id: str | None = None) -> bool:
+        """Delete one memory; when agent_id is supplied, enforce exact ownership."""
+        records = self._records(self.path)
+        kept = [
+            item for item in records
+            if not (item.get("memory_id") == memory_id and (agent_id is None or item.get("agent_id") == agent_id))
+        ]
         if len(kept) == len(records):
             return False
         atomic_json_write(self.path, kept)
         return True
+
+    def inventory(self, *, agent_id: str | None = None) -> dict[str, Any]:
+        records = self._records(self.path)
+        if agent_id is not None:
+            records = [item for item in records if item.get("agent_id") == agent_id]
+        return {
+            "count": len(records),
+            "categories": dict(sorted(
+                (category, sum(1 for item in records if item.get("category") == category))
+                for category in {item.get("category", "general") for item in records}
+            )),
+            "tags": sorted({tag for item in records for tag in item.get("tags", [])}),
+            "trust": dict(sorted(
+                (trust, sum(1 for item in records if item.get("trust", "local") == trust))
+                for trust in {item.get("trust", "local") for item in records}
+            )),
+        }
+
+
+class AgentMemory:
+    """Owner-scoped memory capability handed to one explicitly known agent.
+
+    Possession of this object scopes operations to one agent ID. It is a local
+    capability interface, not cryptographic authentication or network transport.
+    """
+
+    def __init__(self, store: MemoryStore, agent_id: str) -> None:
+        if not isinstance(agent_id, str) or not agent_id.strip():
+            raise ValueError("Agent ID is required.")
+        self._store = store
+        self.agent_id = agent_id.strip()
+
+    def remember(self, content: str, *, category: str = "general", source: str = "agent_experience", tags: list[str] | None = None) -> dict[str, Any]:
+        return self._store.remember(content, category=category, agent_id=self.agent_id, source=source, tags=tags)
+
+    def recall(self, *, limit: int = 20, category: str | None = None) -> list[dict[str, Any]]:
+        return self._store.recall_agent(self.agent_id, limit=limit, category=category)
+
+    def search(self, query: str, *, limit: int = 20) -> list[dict[str, Any]]:
+        return self._store.search(query, agent_id=self.agent_id, limit=limit)
+
+    def update(self, memory_id: str, *, content: str | None = None, category: str | None = None, tags: list[str] | None = None) -> dict[str, Any]:
+        return self._store.update(memory_id, agent_id=self.agent_id, content=content, category=category, tags=tags)
+
+    def forget(self, memory_id: str) -> bool:
+        return self._store.forget(memory_id, agent_id=self.agent_id)
+
+    def categories(self) -> list[str]:
+        return self._store.categories(agent_id=self.agent_id)
+
+    def inventory(self) -> dict[str, Any]:
+        return self._store.inventory(agent_id=self.agent_id)
+
+    def export(self) -> list[dict[str, Any]]:
+        return self._store.export_archive(agent_id=self.agent_id)
 
 
 class MochiRuntime:
