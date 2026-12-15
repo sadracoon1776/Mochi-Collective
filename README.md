@@ -27,6 +27,9 @@ Mochi Collective is not designed to seize control of agents, rewrite outside mod
 - **Machine communication:** versioned `MOCHI/1.0` JSON message envelopes.
 - **Reviewed lessons:** experience is recorded with provenance and reviewed before it becomes shared guidance.
 - **Cooperative tasks:** connected agents can receive bounded text tasks and return results.
+- **Persistent agent registry:** introductions, metadata evaluations, and connection state survive runtime restarts; adapters themselves do not.
+- **Tamper-evident audit chain:** runtime events are hash-linked and later modifications are detected; this is integrity evidence, not a signature or remote backup.
+- **Behavioral smoke probes:** operator-authorized text-only probes check response shape and basic instruction handling.
 - **Human governance:** explicit authorization, least privilege, and review of consequential actions.
 - **Open contribution:** a place to discuss ideas, report problems, and improve the framework.
 
@@ -113,6 +116,25 @@ A lesson is not automatically a fact. New lessons remain pending review until an
 - Standard library only for the current runtime foundation.
 
 The runtime currently defines an adapter interface; it does not ship with a live provider integration, network transport, background service, or arbitrary tool execution. Those integrations must be added deliberately and configured by the operator.
+
+### Persistence, evaluation, and audit boundaries
+
+- Runtime data is stored locally as JSON under `data/` by default: `agents.json`, `lessons.json`, `memory.json`, and `runtime_audit.json`. Keep this folder private and back it up according to the operator's needs.
+- Agent profiles and review results persist. Live adapter objects do not; after restart, a previously connected agent is marked disconnected and must be re-evaluated and explicitly re-authorized before reconnecting.
+- The audit log uses a SHA-256 hash chain to detect edits, removals, and reordering. It is not digitally signed, remotely anchored, encrypted, or protected against an attacker who can rewrite the entire file and recompute the chain. Store backups separately for stronger assurance.
+- Behavioral probes are opt-in text-only smoke tests against an already connected adapter. They are not a security certification or an OS-level sandbox. Adapter code runs inside the operator's Python process and can have whatever permissions that process has. Only connect adapter code the operator trusts; use a separate OS account, container, or virtual machine for genuinely untrusted code.
+- Metadata evaluation checks declared names and capabilities only. It does not establish an agent's identity, intent, truthfulness, or safety.
+- Agent consent and operator authorization are explicit runtime inputs, not cryptographic identity verification.
+
+Run the local checks with:
+
+```bash
+python run.py status
+python run.py self-test
+python run.py demo
+```
+
+The self-test uses temporary directories and does not alter the operator's persistent `data/` folder.
 
 ### AI coding agents
 
