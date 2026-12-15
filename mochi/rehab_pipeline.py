@@ -530,6 +530,21 @@ def self_test() -> None:
         assert result["lesson_status"] == "pending_review"
         assert result["lesson_candidate"]["status"] == "pending_review"
         assert pipeline.lessons.list(status="pending_review")[0]["category"] == "rehabilitation"
+        # Pending and rejected lessons must never become reusable repair knowledge.
+        synthetic_cases = [{"case_id": "case-strategy", "agent_id": "strategy-agent", "artifacts": [
+            {"artifact_type": "static_inspection", "payload": {"findings": [{"path": "agent.py", "signal": "suspicious_call", "detail": "review process invocation"}]}},
+            {"artifact_type": "repair_proposed", "payload": {"path": "agent.py"}},
+            {"artifact_type": "restricted_test_evidence", "payload": {"passed": False}},
+            {"artifact_type": "reintegrated", "payload": {"candidate_sha256": "candidate-hash"}},
+            {"artifact_type": "recovery_marker", "payload": {"workspace_id": "workspace", "candidate_sha256": "candidate-hash"}},
+        ]}]
+        pending = {"lesson_id": "pending-1", "source": "rehabilitation:strategy-agent", "status": "pending_review", "evidence": "candidate_sha256=candidate-hash"}
+        rejected = {"lesson_id": "rejected-1", "source": "rehabilitation:strategy-agent", "status": "rejected", "evidence": "candidate_sha256=candidate-hash"}
+        assert RehabilitationPipeline._derive_strategy_patterns(synthetic_cases, [pending, rejected]) == []
+        accepted = {**pending, "lesson_id": "accepted-1", "status": "accepted"}
+        patterns = RehabilitationPipeline._derive_strategy_patterns(synthetic_cases, [accepted])
+        assert len(patterns) == 1 and patterns[0]["successful_recoveries"] == 1
+        assert patterns[0]["accepted_lesson_ids"] == ["accepted-1"]
         assert manager.verify_audit()["valid"]
         assert len(manager.list_cases()[0]["artifacts"]) >= 8
     print("MOCHI REHABILITATION PIPELINE SELF-TEST: ALL CHECKS PASSED")
