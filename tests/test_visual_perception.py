@@ -35,7 +35,7 @@ class VisualPerceptionTests(unittest.TestCase):
             registry_path=self.folder / "agents.json",
             rehabilitation_path=self.folder / "rehab.json",
         )
-        runtime.introduce_agent("visual-agent", {"name": "Visual Agent"})
+        runtime.introduce_agent(agent_id="visual-agent", identity={"name": "Visual Agent"})
         self.runtime = runtime
         self.store = ObservationStore(self.folder / "observations.json", self.folder / "media")
         self.gateway = AgentInputGateway(runtime, self.store)
