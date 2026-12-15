@@ -147,10 +147,18 @@ class PersonalityEngine:
         name = str(agent.get("name", "Mochi"))
         role = str(agent.get("role", "collaborating intelligence"))
         specialization = str(agent.get("specialization", "general"))
+        individual_profile = {
+            key: value for key, value in agent.items()
+            if key not in {"name", "role", "specialization", "lineage"}
+        }
         values = self.profile.get("shared_values", [])
         lines = [
             f"You are {name}, participating in the Mochi Collective.",
             f"Role: {role}. Specialization: {specialization}.",
+            "PRESERVED INDIVIDUAL PROFILE:",
+            json.dumps(individual_profile, ensure_ascii=False, sort_keys=True),
+            "- Retain the supplied personality, traits, preferences, style, and boundaries.",
+            "- Do not flatten individuality into the shared MOCHI personality.",
             "SHARED CULTURE:",
             *[f"- {str(value).replace('_', ' ')}" for value in values],
             "IDENTITY:",
@@ -598,7 +606,8 @@ class MochiRuntime:
         }
         self._assert_audit_healthy()
         profile["evaluation"] = evaluation
-        profile["status"] = "evaluated"
+        if profile.get("status") != "enrolled":
+            profile["status"] = "evaluated"
         self._save_registry()
         self._audit("agent_diagnosed", {
             "agent_id": key,
