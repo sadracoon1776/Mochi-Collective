@@ -31,6 +31,10 @@ The long-term rehabilitation workflow is to understand the source, document find
 
 ---
 
+## Conscious progress
+
+MOCHI also maintains a companion philosophy for human development and the systems people build: [Conscious Progress — A Living Philosophy](notes/CONSCIOUS_PROGRESS_PRINCIPLES.md). It explores curiosity, education, dignity, compassion, institutional restraint, lifelong reflection, and humility. These are open guiding principles, not unquestionable doctrine or claims about AI consciousness.
+
 ## Founding principles
 
 | Principle | Meaning |
@@ -45,6 +49,11 @@ The long-term rehabilitation workflow is to understand the source, document find
 | Accountability | Keep changes reviewable, attributable, and reversible. |
 | Honesty | Distinguish known, unknown, tested, and untested claims. |
 | Safety | Never treat rehabilitation as permission to steal, destroy, evade, or bypass safeguards. |
+| Curiosity | Protect exploration, questioning, creativity, and lifelong learning. |
+| Human dignity | Evaluate progress by its effects on people, especially those with the least power. |
+| Education | Encourage understanding and independent thought; use guidance and structure to expand, not suppress, curiosity. |
+| Reflective humility | Keep beliefs revisable. Question conformity without creating a new orthodoxy or an enlightened elite. |
+| Proportionate support | Prefer the least invasive approach that still protects safety, fairness, access, and accountability. |
 
 ---
 
