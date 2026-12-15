@@ -1227,6 +1227,17 @@ class MochiRuntime:
             ),
         )
 
+    def task_planning_access(self, agent_id: str, *, adapter: AgentAdapter):
+        """Issue structured task-planning tools scoped to the agent's private workspace."""
+        key = agent_id.strip()
+        profile = self._agents.get(key)
+        if profile is None or profile.get("status") != "connected":
+            raise PermissionError("Task planning requires a connected agent.")
+        if self._adapters.get(key) is not adapter:
+            raise PermissionError("Task planning requires the registered adapter instance.")
+        from .task_planning import AgentTaskPlanner
+        return AgentTaskPlanner(self.workspace_access(key, adapter=adapter))
+
     def objective_access(self, agent_id: str, *, adapter: AgentAdapter):
         """Issue an owner-scoped objective capability to the registered adapter.
 
@@ -1289,7 +1300,7 @@ class MochiRuntime:
             identity=profile["identity"],
             accepted_lessons=accepted,
             task_context=(
-                "Respond to the bounded text task. You may use only the objective, memory, and private workspace tools explicitly supplied to you."
+                "Respond to the bounded text task. You may use only the objective, memory, private workspace, and task-planning tools explicitly supplied to you."
                 if callable(getattr(adapter, "generate_with_workspace", None))
                 else (
                     "Respond to the bounded text task. You may use only the objective and memory tools explicitly supplied to you."
@@ -1305,10 +1316,20 @@ class MochiRuntime:
         request_id = f"req-{uuid4().hex[:12]}"
         self._audit("task_dispatched", {"request_id": request_id, "agent_id": key})
         try:
+            planning_method = getattr(adapter, "generate_with_planning", None)
             workspace_method = getattr(adapter, "generate_with_workspace", None)
             memory_method = getattr(adapter, "generate_with_memory", None)
             tool_method = getattr(adapter, "generate_with_tools", None)
-            if callable(workspace_method):
+            if callable(planning_method):
+                response = planning_method(
+                    system_prompt=prompt,
+                    message=clean_task,
+                    objective_tools=self.objective_access(key, adapter=adapter),
+                    memory_tools=self.memory_access(key, adapter=adapter),
+                    workspace_tools=self.workspace_access(key, adapter=adapter),
+                    planning_tools=self.task_planning_access(key, adapter=adapter),
+                )
+            elif callable(workspace_method):
                 response = workspace_method(
                     system_prompt=prompt,
                     message=clean_task,
