@@ -19,6 +19,10 @@ ROOT = Path(__file__).resolve().parents[1]
 DATA_DIR = ROOT / "data"
 PROTOCOL_VERSION = "MOCHI/1.0"
 
+MAX_ARCHIVE_RECORDS = 1000
+MAX_ARCHIVE_BYTES = 2_000_000
+MAX_MEMORY_CONTENT_CHARS = 20_000
+
 
 def utc_now() -> str:
     return datetime.now(timezone.utc).isoformat()
@@ -294,37 +298,95 @@ class MemoryStore:
         return json.loads(json.dumps(records, ensure_ascii=False))
 
     def import_archive(self, incoming: list[dict[str, Any]]) -> int:
-        """Import attributed memories idempotently; imported content remains untrusted."""
+        """Import bounded attributed memories idempotently; imported content remains untrusted.
+
+        Source IDs are not globally trustworthy. If an incoming ID collides with
+        different local content, preserve the source ID as provenance and derive
+        a deterministic local ID so the import cannot suppress a real memory.
+        """
         if not isinstance(incoming, list):
             raise TypeError("Archive import must be a list of memory records.")
+        if len(incoming) > MAX_ARCHIVE_RECORDS:
+            raise ValueError(f"Archive exceeds the {MAX_ARCHIVE_RECORDS}-record limit.")
+        try:
+            encoded_size = len(json.dumps(
+                incoming, ensure_ascii=False, separators=(",", ":")
+            ).encode("utf-8"))
+        except (TypeError, ValueError) as exc:
+            raise TypeError("Archive must contain JSON-compatible records only.") from exc
+        if encoded_size > MAX_ARCHIVE_BYTES:
+            raise ValueError(f"Archive exceeds the {MAX_ARCHIVE_BYTES}-byte import limit.")
+
         records = read_json(self.path, [])
         if not isinstance(records, list):
             raise ValueError("Memory store must be a JSON list.")
-        known = {item.get("memory_id") for item in records if isinstance(item, dict)}
+        known = {
+            item.get("memory_id"): item
+            for item in records
+            if isinstance(item, dict) and isinstance(item.get("memory_id"), str)
+        }
         added = 0
         for item in incoming:
             if not isinstance(item, dict):
                 raise TypeError("Every archive memory must be a JSON object.")
             memory_id = item.get("memory_id")
             content = item.get("content")
-            if not isinstance(memory_id, str) or not memory_id.strip():
-                raise ValueError("Archived memory requires a memory_id.")
-            if not isinstance(content, str) or not content.strip():
-                raise ValueError("Archived memory requires content.")
-            if memory_id in known:
-                continue
+            agent_id = item.get("agent_id", "unknown")
+            source = item.get("source", "archive_import")
+            category = item.get("category", "general")
+            created_at = item.get("created_at", utc_now())
+            if not isinstance(memory_id, str) or not memory_id.strip() or len(memory_id) > 128:
+                raise ValueError("Archived memory requires a valid memory_id of at most 128 characters.")
+            if not isinstance(content, str) or not content.strip() or len(content) > MAX_MEMORY_CONTENT_CHARS:
+                raise ValueError(f"Archived memory content must contain 1–{MAX_MEMORY_CONTENT_CHARS} characters.")
+            for field, value, maximum in (
+                ("agent_id", agent_id, 128), ("source", source, 256),
+                ("category", category, 128), ("created_at", created_at, 100),
+            ):
+                if not isinstance(value, str) or not value.strip() or len(value) > maximum:
+                    raise ValueError(f"Archived memory {field} must be a non-empty string of at most {maximum} characters.")
+
+            memory_id = memory_id.strip()
+            existing = known.get(memory_id)
+            if existing is not None:
+                same_record = (
+                    existing.get("content") == content
+                    and existing.get("agent_id") == agent_id
+                    and existing.get("source") == source
+                )
+                if same_record:
+                    continue
+                source_memory_id = memory_id
+                material = "\\0".join((memory_id, agent_id, source, content))
+                memory_id = "mem-import-" + hashlib.sha256(material.encode("utf-8")).hexdigest()[:24]
+                collision_copy = known.get(memory_id)
+                if collision_copy is not None:
+                    if (
+                        collision_copy.get("content") == content
+                        and collision_copy.get("agent_id") == agent_id
+                        and collision_copy.get("source") == source
+                    ):
+                        continue
+                    raise ValueError("Deterministic archive ID collision; import was not written.")
+            else:
+                source_memory_id = item.get("source_memory_id")
+
             normalized = {
                 "memory_id": memory_id,
                 "content": content,
-                "category": str(item.get("category", "general")),
-                "agent_id": str(item.get("agent_id", "unknown")),
-                "source": str(item.get("source", "archive_import")),
-                "created_at": str(item.get("created_at", utc_now())),
+                "category": category,
+                "agent_id": agent_id,
+                "source": source,
+                "created_at": created_at,
                 "imported_at": utc_now(),
                 "trust": "untrusted",
             }
+            if source_memory_id is not None:
+                if not isinstance(source_memory_id, str) or not source_memory_id.strip() or len(source_memory_id) > 128:
+                    raise ValueError("Archived source_memory_id is invalid.")
+                normalized["source_memory_id"] = source_memory_id
             records.append(normalized)
-            known.add(memory_id)
+            known[memory_id] = normalized
             added += 1
         if added:
             atomic_json_write(self.path, records)
