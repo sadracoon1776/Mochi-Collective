@@ -287,6 +287,8 @@ def self_test() -> None:
             scanner=SourceScanner(batch_ledger, fetcher=batch_fetch),
         )
         assert [item["status"] for item in batch] == ["ingested", "error", "duplicate_input"]
+        summary = _batch_summary(batch[0])
+        assert "content" not in summary and summary["content_hash"] == batch[0]["observation"]["content_hash"]
         assert len(batch_ledger.list_observations()) == 1
         try:
             scan_many(["https://example.org"] * 2, scanner=SourceScanner(batch_ledger), max_sources=1)
