@@ -220,15 +220,43 @@ def self_test() -> None:
             wid, proposed["workspace_repair"]["repair_id"],
             approval_reason="Synthetic test approval.", operator_authorized=True,
         )
-        # Do not launch Docker in CI. Exercise the reintegration gate against absent evidence.
+        # Replace only the runner in this unit test; never execute candidate code in CI.
+        def synthetic_runner(workspace_id: str, *, operator_authorized: bool, timeout_seconds: int = 120) -> dict[str, Any]:
+            data, folder = pipeline.workspace._load(workspace_id)
+            report = {
+                "created_at": "synthetic-test", "runner": "synthetic_test_double",
+                "image": "none", "network": "disabled",
+                "candidate_tree_sha256": _tree_digest(data["files"]),
+                "approved_repair_ids": [item["repair_id"] for item in data["repairs"] if item["status"] == "approved"],
+                "passed": True, "returncode": 0, "error": None, "output": "synthetic tests passed",
+            }
+            data["validation"] = report
+            _event(data, "candidate_validation_completed", {
+                "passed": True, "candidate_tree_sha256": report["candidate_tree_sha256"],
+                "error": None, "approved_repair_ids": report["approved_repair_ids"],
+            })
+            pipeline.workspace._save(data, folder)
+            return report
+        pipeline.workspace.validate_docker = synthetic_runner
+        validation = pipeline.validate(wid, operator_authorized=True)
+        assert validation["report"]["passed"] is True
+        candidate_file = root / "labs" / wid / "candidate" / "agent.py"
+        candidate_bytes = candidate_file.read_bytes()
+        candidate_file.write_bytes(candidate_bytes + b"# tampered after tests\\n")
         try:
             pipeline.reintegrate(wid, operator_authorized=True, evidence="Synthetic reintegration attempt.")
-        except PermissionError:
+        except ValueError:
             pass
         else:
-            raise AssertionError("Reintegration without restricted test evidence was accepted.")
+            raise AssertionError("Candidate changes after testing were accepted.")
+        candidate_file.write_bytes(candidate_bytes)
+        result = pipeline.reintegrate(
+            wid, operator_authorized=True,
+            evidence="Synthetic passing test evidence and matching candidate hash reviewed.",
+        )
+        assert result["case"]["state"] == "reintegrated"
         assert manager.verify_audit()["valid"]
-        assert len(manager.list_cases()[0]["artifacts"]) >= 4
+        assert len(manager.list_cases()[0]["artifacts"]) >= 6
     print("MOCHI REHABILITATION PIPELINE SELF-TEST: ALL CHECKS PASSED")
 
 
