@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import http.client
 import ipaddress
 import json
 import socket
@@ -71,6 +72,31 @@ class _TextExtractor(HTMLParser):
         return "\n".join(line for line in lines if line).strip()
 
 
+def _public_addresses(host: str, port: int) -> list[ipaddress.IPv4Address | ipaddress.IPv6Address]:
+    """Resolve once per connection and return only globally routable addresses.
+
+    The returned addresses are also the exact addresses used by the HTTPS
+    connection below, preventing a second DNS lookup between validation and
+    socket connection (DNS rebinding).
+    """
+    normalized = host.rstrip(".").lower()
+    if normalized in {"localhost", "localhost.localdomain"} or normalized.endswith(".localhost") or normalized.endswith(".local"):
+        raise ValueError("Local hostnames are not permitted.")
+    try:
+        addresses = [ipaddress.ip_address(normalized)]
+    except ValueError:
+        try:
+            resolved = socket.getaddrinfo(normalized, port, type=socket.SOCK_STREAM)
+            addresses = list(dict.fromkeys(
+                ipaddress.ip_address(item[4][0]) for item in resolved
+            ))
+        except OSError as exc:
+            raise ValueError(f"Could not resolve source hostname: {exc}") from exc
+    if not addresses or any(not address.is_global for address in addresses):
+        raise ValueError("Private, local, and non-public network destinations are not permitted.")
+    return addresses
+
+
 def _validate_public_https_url(url: str) -> urllib.parse.SplitResult:
     parsed = urllib.parse.urlsplit(url)
     if parsed.scheme.lower() != "https":
@@ -79,19 +105,39 @@ def _validate_public_https_url(url: str) -> urllib.parse.SplitResult:
         raise ValueError("Source URL must have a hostname and no embedded credentials.")
     if parsed.port not in (None, 443):
         raise ValueError("Only the standard HTTPS port is supported.")
-    host = parsed.hostname.rstrip(".").lower()
-    if host in {"localhost", "localhost.localdomain"} or host.endswith(".localhost") or host.endswith(".local"):
-        raise ValueError("Local hostnames are not permitted.")
-    try:
-        addresses = [ipaddress.ip_address(host)]
-    except ValueError:
-        try:
-            addresses = [ipaddress.ip_address(item[4][0]) for item in socket.getaddrinfo(host, 443, type=socket.SOCK_STREAM)]
-        except OSError as exc:
-            raise ValueError(f"Could not resolve source hostname: {exc}") from exc
-    if not addresses or any(not address.is_global for address in addresses):
-        raise ValueError("Private, local, and non-public network destinations are not permitted.")
+    _public_addresses(parsed.hostname, parsed.port or 443)
     return parsed
+
+
+class _ValidatedHTTPSConnection(http.client.HTTPSConnection):
+    """HTTPS connection that dials the same public IPs it validated."""
+
+    def connect(self) -> None:
+        addresses = _public_addresses(self.host, self.port)
+        last_error: OSError | None = None
+        for address in addresses:
+            try:
+                sock = socket.create_connection(
+                    (str(address), self.port), self.timeout, self.source_address
+                )
+                if self._tunnel_host:
+                    self.sock = sock
+                    self._tunnel()
+                self.sock = self._context.wrap_socket(sock, server_hostname=self.host)
+                return
+            except OSError as exc:
+                last_error = exc
+        if last_error is not None:
+            raise last_error
+        raise OSError("No public address was available for the HTTPS connection.")
+
+
+class _SafeHTTPSHandler(urllib.request.HTTPSHandler):
+    def https_open(self, req):
+        return self.do_open(
+            _ValidatedHTTPSConnection, req,
+            context=self._context, check_hostname=self._check_hostname,
+        )
 
 
 class _SafeRedirect(urllib.request.HTTPRedirectHandler):
@@ -103,7 +149,7 @@ class _SafeRedirect(urllib.request.HTTPRedirectHandler):
 def fetch_public_page(url: str, *, timeout: int = TIMEOUT_SECONDS, max_bytes: int = MAX_BYTES) -> tuple[str, str]:
     """Fetch a bounded public HTTPS text page; reject non-text and oversized responses."""
     _validate_public_https_url(url)
-    opener = urllib.request.build_opener(_SafeRedirect)
+    opener = urllib.request.build_opener(_SafeRedirect, _SafeHTTPSHandler())
     request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT, "Accept": "text/html,text/plain;q=0.9"})
     try:
         with opener.open(request, timeout=timeout) as response:
