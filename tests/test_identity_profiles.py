@@ -56,7 +56,7 @@ class IdentityProfileTests(unittest.TestCase):
         self.assertIn("Honesty over approval.", prompt)
         self.assertIn("respectful and evidence-led", prompt)
         self.assertIn("SHARED CULTURE:", prompt)
-        self.assertIn("do not require imitation", prompt.lower())
+        self.assertIn("does not require imitation", prompt.lower())
         self.assertIn("not collective rules", prompt)
 
     def test_beliefs_are_not_promoted_to_shared_values(self) -> None:
