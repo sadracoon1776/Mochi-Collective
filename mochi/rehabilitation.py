@@ -19,7 +19,7 @@ from uuid import uuid4
 DEFAULT_DATA = Path(__file__).resolve().parents[1] / "data" / "rehabilitation.json"
 STATES = {
     "discovered", "observing", "at_risk", "quarantined",
-    "rehabilitation", "validation", "reintegrated", "rejected",
+    "rehabilitation", "validation", "reintegrated",
 }
 # Rehabilitation is deliberately non-terminal. Legacy "rejected" cases can
 # return to rehabilitation; new transitions never reject an agent or case.
