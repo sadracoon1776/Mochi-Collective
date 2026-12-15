@@ -457,8 +457,8 @@ class MochiRuntime:
         profile = self._agents.get(key)
         if profile is None:
             raise KeyError(f"Unknown agent: {key!r}")
-        if profile.get("status") not in {"introduced", "evaluated"}:
-            raise ValueError("Only introduced agents can be evaluated.")
+        if profile.get("status") not in {"introduced", "evaluated", "disconnected"}:
+            raise ValueError("Only introduced or disconnected agents can be evaluated.")
         identity = profile.get("identity", {})
         declared = set(profile.get("declared_capabilities", []))
         supported = {"text_generation"}
