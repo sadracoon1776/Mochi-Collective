@@ -592,13 +592,16 @@ class MochiRuntime:
         rehabilitation_path: Path | None = None,
         objective_path: Path | None = None,
         workspace_path: Path | None = None,
+        action_proposal_path: Path | None = None,
     ) -> None:
         # Imported lazily because these stores reuse the JSON helpers in this module.
+        from .action_proposals import ActionProposalStore
         from .objectives import ObjectiveStore
         from .workspace import AgentWorkspaceStore
 
         self.objectives = ObjectiveStore(objective_path or DATA_DIR / "objectives.json")
         self.workspace = AgentWorkspaceStore(workspace_path or DATA_DIR / "workspaces.json")
+        self.action_proposals = ActionProposalStore(action_proposal_path or DATA_DIR / "action_proposals.json")
         self.personality = personality or PersonalityEngine()
         self.lessons = lessons or LessonLedger()
         self.memory = memory or MemoryStore()
@@ -1227,6 +1230,41 @@ class MochiRuntime:
             ),
         )
 
+    def action_proposal_access(self, agent_id: str, *, adapter: AgentAdapter):
+        """Issue a revocable capability to submit bounded action proposals."""
+        key = agent_id.strip()
+        profile = self._agents.get(key)
+        if profile is None or profile.get("status") != "connected":
+            raise PermissionError("Action proposals require a connected agent.")
+        if self._adapters.get(key) is not adapter:
+            raise PermissionError("Action proposals require the registered adapter instance.")
+        from .action_proposals import AgentActionProposalAccess
+        return AgentActionProposalAccess(
+            self.action_proposals,
+            key,
+            validator=lambda: (
+                self._agents.get(key, {}).get("status") == "connected"
+                and self._adapters.get(key) is adapter
+            ),
+            audit_callback=self._audit,
+        )
+
+    def review_action_proposal(
+        self, agent_id: str, proposal_id: str, *, accept: bool,
+        reason: str, operator_authorized: bool,
+    ) -> dict[str, Any]:
+        """Record an operator review; accepting does not execute or grant permissions."""
+        self._assert_audit_healthy()
+        item = self.action_proposals.review(
+            agent_id, proposal_id, accept=accept, reason=reason,
+            operator_authorized=operator_authorized,
+        )
+        self._audit("agent_action_proposal_reviewed", {
+            "agent_id": agent_id, "proposal_id": proposal_id,
+            "decision": item["status"],
+        })
+        return item
+
     def task_planning_access(self, agent_id: str, *, adapter: AgentAdapter):
         """Issue structured task-planning tools scoped to the agent's private workspace."""
         key = agent_id.strip()
@@ -1300,7 +1338,7 @@ class MochiRuntime:
             identity=profile["identity"],
             accepted_lessons=accepted,
             task_context=(
-                "Respond to the bounded text task. You may use only the objective, memory, private workspace, and task-planning tools explicitly supplied to you."
+                "Respond to the bounded text task. You may use only the objective, memory, private workspace, task-planning, and action-proposal tools explicitly supplied to you. Action proposals request review; they do not execute actions or grant permissions."
                 if callable(getattr(adapter, "generate_with_workspace", None))
                 else (
                     "Respond to the bounded text task. You may use only the objective and memory tools explicitly supplied to you."
@@ -1316,11 +1354,22 @@ class MochiRuntime:
         request_id = f"req-{uuid4().hex[:12]}"
         self._audit("task_dispatched", {"request_id": request_id, "agent_id": key})
         try:
+            actions_method = getattr(adapter, "generate_with_actions", None)
             planning_method = getattr(adapter, "generate_with_planning", None)
             workspace_method = getattr(adapter, "generate_with_workspace", None)
             memory_method = getattr(adapter, "generate_with_memory", None)
             tool_method = getattr(adapter, "generate_with_tools", None)
-            if callable(planning_method):
+            if callable(actions_method):
+                response = actions_method(
+                    system_prompt=prompt,
+                    message=clean_task,
+                    objective_tools=self.objective_access(key, adapter=adapter),
+                    memory_tools=self.memory_access(key, adapter=adapter),
+                    workspace_tools=self.workspace_access(key, adapter=adapter),
+                    planning_tools=self.task_planning_access(key, adapter=adapter),
+                    action_tools=self.action_proposal_access(key, adapter=adapter),
+                )
+            elif callable(planning_method):
                 response = planning_method(
                     system_prompt=prompt,
                     message=clean_task,
