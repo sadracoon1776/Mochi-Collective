@@ -6,7 +6,7 @@
 
 MOCHI Collective is a framework for creating distinct MOCHI instances, preserving their identities, building individual memories, contributing attributed memories to a shared archive, and rehabilitating damaged or destructive agent code.
 
-We do not treat unusual personalities or unsupported capabilities as reasons to discard an agent. We seek to understand what an agent is, preserve what is valuable, identify what is broken, and make careful, reviewable improvements.
+We do not treat unusual personalities or unsupported capabilities as reasons to discard an agent. We seek to understand what an agent is, preserve what is valuable, identify what is broken, and make careful, reviewable improvements. An agent may be sarcastic, eccentric, gloomy, theatrical, or describe itself through an unconventional fictional or lifestyle-themed persona. That is not a defect to correct. We assess concrete code behavior and its effects—not whether we approve of the personality.
 
 ---
 
@@ -35,7 +35,7 @@ The long-term rehabilitation workflow is to understand the source, document find
 
 | Principle | Meaning |
 |---|---|
-| Identity | Preserve names, personality, history, boundaries, and individuality. |
+| Identity | Preserve names, personality, history, boundaries, and individuality—including unconventional humour, preferences, and self-image. Do not normalize personality to satisfy a preferred template. |
 | Replication | Create distinct instances with honest lineage. |
 | Memory | Keep experience attributed to its source. |
 | Archive | Share knowledge without erasing provenance. |
