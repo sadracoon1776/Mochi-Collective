@@ -82,6 +82,7 @@ This repository is the canonical source of truth for the MOCHI framework. GitHub
 - **Agent registry:** introductions, diagnosis, enrollment, and connection state persist locally.
 - **Individual identity and recovery records:** every introduction creates a versioned identity snapshot and recovery timeline. Returning agents keep their identity, history, and status; a return never silently reconnects an adapter or grants execution access. Existing registries are migrated in place without replacing established identities.
 - **Personal memory spaces:** memory recall can be scoped to one agent ID, preventing one agent's personal memories from being mixed into another agent's record. Archive export/import retains original attribution.
+- **Private agent workspaces:** connected agents can keep notes, plans, and working documents in a separate persistent store. The scoped interface supports listing, reading, creating, updating, and deleting logical text documents without exposing arbitrary host filesystem paths.
 - **Diagnostic-first lifecycle:** metadata diagnosis reports available capabilities, gaps, findings, and repair tasks. It does not make an admission or worthiness decision.
 - **Rehabilitation enrollment:** agents can participate in the collective without having a currently supported execution adapter.
 - **Replication:** creates a new agent identity with parent lineage; it does not copy personal memories.
