@@ -239,6 +239,26 @@ class AgentRegistry:
                 return record
         raise KeyError(f"No registered agent named {clean_name!r}.")
 
+    def approve_for_sandbox(
+        self,
+        name: str,
+        *,
+        operator_authorized: bool,
+    ) -> dict[str, Any]:
+        """Approve an already-consenting registered agent for sandbox tasks."""
+        if not operator_authorized:
+            raise PermissionError("An authorized operator must approve sandbox access.")
+        records = self._read()
+        for record in records:
+            if str(record.get("name", "")).casefold() == name.strip().casefold():
+                if record.get("status") != "registered_pending_sandbox_review":
+                    raise ValueError("Agent is not awaiting sandbox review.")
+                record["status"] = "sandbox_approved"
+                record["sandbox_approved_at"] = datetime.now(timezone.utc).isoformat()
+                self._write(records)
+                return record
+        raise KeyError(f"No registered agent named {name!r}.")
+
     def _write(self, records: list[dict[str, Any]]) -> None:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         temporary_path = self.path.with_suffix(self.path.suffix + ".tmp")
@@ -296,8 +316,8 @@ class TaskCoordinator:
         agent = self.registry.get_agent(clean_assignee)
         if agent is None:
             raise KeyError(f"No registered agent named {clean_assignee!r}.")
-        if agent.get("status") != "registered_pending_sandbox_review":
-            raise PermissionError("Only agents registered for review may receive queued tasks.")
+        if agent.get("status") != "sandbox_approved":
+            raise PermissionError("Agent must pass operator-approved sandbox review before receiving tasks.")
 
         task = {
             "task_id": f"task-{uuid4().hex[:12]}",
