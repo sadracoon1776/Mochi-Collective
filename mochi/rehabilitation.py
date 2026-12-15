@@ -323,7 +323,13 @@ def self_test() -> None:
         manager.transition(cid, "reintegrated", operator_authorized=True, evidence="Operator approved reintegration after passing validation.")
         assert manager.list_cases()[0]["state"] == "reintegrated"
         assert manager.verify_audit()["valid"]
-        tampered = json.loads(manager.path.read_text(encoding="utf-8"))
+        pristine = manager.path.read_text(encoding="utf-8")
+        tampered_case = json.loads(pristine)
+        tampered_case["cases"][0]["validation"]["passed"] = False
+        manager.path.write_text(json.dumps(tampered_case), encoding="utf-8")
+        assert manager.verify_audit()["valid"] is False
+        manager.path.write_text(pristine, encoding="utf-8")
+        tampered = json.loads(pristine)
         tampered["events"][0]["details"]["tampered"] = True
         manager.path.write_text(json.dumps(tampered), encoding="utf-8")
         assert manager.verify_audit()["valid"] is False
