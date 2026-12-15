@@ -97,6 +97,42 @@ class ObjectiveStoreTests(unittest.TestCase):
             proposal["proposal_id"],
         )
 
+    def test_runtime_issues_scoped_access_only_to_registered_adapter(self) -> None:
+        class Adapter:
+            def generate(self, *, system_prompt: str, message: str) -> str:
+                return "ok"
+
+        runtime = MochiRuntime(
+            objective_path=Path(self.temp.name) / "scoped-objectives.json",
+            registry_path=Path(self.temp.name) / "agents.json",
+            audit_path=Path(self.temp.name) / "audit.json",
+        )
+        identity = {"name": "Scoped Agent"}
+        runtime.introduce_agent(
+            agent_id="agent-a", identity=identity,
+            declared_capabilities=["text_generation"],
+        )
+        runtime.evaluate_agent("agent-a")
+        adapter = Adapter()
+        runtime.register_agent(
+            agent_id="agent-a", identity=identity, adapter=adapter,
+            consent=True, operator_authorized=True,
+        )
+
+        access = runtime.objective_access("agent-a", adapter=adapter)
+        proposal = access.propose("My own objective.", rationale="Chosen by me.")
+        self.assertEqual(access.proposals()[0]["proposal_id"], proposal["proposal_id"])
+        self.assertEqual(access.decide(proposal["proposal_id"], accept=True)["status"], "accepted")
+        self.assertEqual(access.current()["objective"], "My own objective.")
+
+        with self.assertRaises(PermissionError):
+            runtime.objective_access("agent-a", adapter=Adapter())
+        with self.assertRaises(PermissionError):
+            runtime.objective_access("agent-b", adapter=adapter)
+        runtime.disconnect_agent("agent-a")
+        with self.assertRaises(PermissionError):
+            runtime.objective_access("agent-a", adapter=adapter)
+
     def test_invalid_objective_is_rejected(self) -> None:
         with self.assertRaises(ValueError):
             self.store.propose(
