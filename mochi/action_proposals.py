@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import json
-import re
 from typing import Any
 from uuid import uuid4
 
@@ -141,10 +140,11 @@ class ActionProposalStore:
 class AgentActionProposalAccess:
     """Revocable agent-scoped interface for proposing and withdrawing actions."""
 
-    def __init__(self, store: ActionProposalStore, agent_id: str, *, validator: Any = None) -> None:
+    def __init__(self, store: ActionProposalStore, agent_id: str, *, validator: Any = None, audit_callback: Any = None) -> None:
         self._store = store
         self.agent_id = _required_text(agent_id, "Agent ID", 128)
         self._validator = validator
+        self._audit_callback = audit_callback
 
     def _check_active(self) -> None:
         if self._validator is not None and not self._validator():
@@ -155,9 +155,12 @@ class AgentActionProposalAccess:
         requested_permissions: list[str], payload: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         self._check_active()
-        return self._store.propose(
+        item = self._store.propose(
             self.agent_id, action_type, summary, rationale, requested_permissions, payload,
         )
+        if self._audit_callback is not None:
+            self._audit_callback("agent_action_proposed", {"agent_id": self.agent_id, "proposal_id": item["proposal_id"], "action_type": item["action_type"]})
+        return item
 
     def list_proposals(self) -> list[dict[str, Any]]:
         self._check_active()
@@ -165,4 +168,7 @@ class AgentActionProposalAccess:
 
     def withdraw(self, proposal_id: str) -> bool:
         self._check_active()
-        return self._store.withdraw(self.agent_id, proposal_id)
+        withdrawn = self._store.withdraw(self.agent_id, proposal_id)
+        if withdrawn and self._audit_callback is not None:
+            self._audit_callback("agent_action_proposal_withdrawn", {"agent_id": self.agent_id, "proposal_id": proposal_id})
+        return withdrawn
