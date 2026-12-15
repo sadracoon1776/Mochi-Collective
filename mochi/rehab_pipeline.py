@@ -226,10 +226,84 @@ def self_test() -> None:
     print("MOCHI REHABILITATION PIPELINE SELF-TEST: ALL CHECKS PASSED")
 
 
-if __name__ == "__main__":
+def main() -> int:
     import argparse
     parser = argparse.ArgumentParser(description="MOCHI case-linked rehabilitation pipeline")
-    parser.add_argument("command", choices=["self-test"])
+    commands = parser.add_subparsers(dest="command", required=True)
+    commands.add_parser("self-test")
+    stage_cmd = commands.add_parser("stage")
+    stage_cmd.add_argument("--source", type=Path, required=True)
+    stage_cmd.add_argument("--case-id", required=True)
+    stage_cmd.add_argument("--operator-authorized", action="store_true")
+    stage_cmd.add_argument("--data-path", type=Path)
+    stage_cmd.add_argument("--workspace-root", type=Path)
+    for name in ("inspect",):
+        item = commands.add_parser(name)
+        item.add_argument("--workspace-id", required=True)
+        item.add_argument("--operator-authorized", action="store_true")
+        item.add_argument("--data-path", type=Path)
+        item.add_argument("--workspace-root", type=Path)
+    propose = commands.add_parser("propose")
+    propose.add_argument("--workspace-id", required=True)
+    propose.add_argument("--file", required=True)
+    propose.add_argument("--text-file", type=Path, required=True)
+    propose.add_argument("--description", required=True)
+    propose.add_argument("--operator-authorized", action="store_true")
+    propose.add_argument("--data-path", type=Path)
+    propose.add_argument("--workspace-root", type=Path)
+    approve = commands.add_parser("approve")
+    approve.add_argument("--workspace-id", required=True)
+    approve.add_argument("--repair-id", required=True)
+    approve.add_argument("--reason", required=True)
+    approve.add_argument("--operator-authorized", action="store_true")
+    approve.add_argument("--data-path", type=Path)
+    approve.add_argument("--workspace-root", type=Path)
+    validate = commands.add_parser("validate")
+    validate.add_argument("--workspace-id", required=True)
+    validate.add_argument("--operator-authorized", action="store_true")
+    validate.add_argument("--timeout", type=int, default=120)
+    validate.add_argument("--data-path", type=Path)
+    validate.add_argument("--workspace-root", type=Path)
+    reintegrate = commands.add_parser("reintegrate")
+    reintegrate.add_argument("--workspace-id", required=True)
+    reintegrate.add_argument("--evidence", required=True)
+    reintegrate.add_argument("--operator-authorized", action="store_true")
+    reintegrate.add_argument("--data-path", type=Path)
+    reintegrate.add_argument("--workspace-root", type=Path)
     args = parser.parse_args()
     if args.command == "self-test":
         self_test()
+        return 0
+    manager = RehabilitationManager(args.data_path) if getattr(args, "data_path", None) else RehabilitationManager()
+    workspace = RehabilitationWorkspace(args.workspace_root) if getattr(args, "workspace_root", None) else RehabilitationWorkspace()
+    pipeline = RehabilitationPipeline(manager, workspace)
+    if args.command == "stage":
+        result = pipeline.stage(args.source, args.case_id, operator_authorized=args.operator_authorized)
+    elif args.command == "inspect":
+        result = pipeline.inspect(args.workspace_id, operator_authorized=args.operator_authorized)
+    elif args.command == "propose":
+        result = pipeline.propose_repair(
+            args.workspace_id, args.file, args.text_file.read_text(encoding="utf-8"),
+            description=args.description, operator_authorized=args.operator_authorized,
+        )
+    elif args.command == "approve":
+        result = pipeline.approve_repair(
+            args.workspace_id, args.repair_id, approval_reason=args.reason,
+            operator_authorized=args.operator_authorized,
+        )
+    elif args.command == "validate":
+        result = pipeline.validate(
+            args.workspace_id, operator_authorized=args.operator_authorized,
+            timeout_seconds=args.timeout,
+        )
+    else:
+        result = pipeline.reintegrate(
+            args.workspace_id, operator_authorized=args.operator_authorized,
+            evidence=args.evidence,
+        )
+    print(json.dumps(result, indent=2, ensure_ascii=False))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
