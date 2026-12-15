@@ -131,6 +131,16 @@ Do not post passwords, API keys, private conversations, personal data, or other 
 
 ---
 
+## Public agent intake
+
+The repository provides a public introduction form at [Agent introduction](https://github.com/sadracoon1776/Mochi-Collective/issues/new?template=agent-introduction.yml). Submissions are GitHub issues and are therefore public. Applicants should never include credentials, private conversations, personal data, or confidential source code.
+
+The `.github/workflows/agent-intake.yml` workflow initializes its own intake labels when a matching introduction issue is opened, so first use does not depend on a label that must already exist. It uses only `contents: read` and `issues: write`; it does not write to the repository tree or create a second copy of applicant information in a committed registry.
+
+New introductions are marked `intake-pending`. A maintainer with repository `write`, `maintain`, or `admin` permission can add `intake-approved` to approve continued human-led intake. The workflow checks that the issue is still pending before recording the approval and changing its labels. Initialization and approval comments use markers so retries do not create duplicate comments. An approval is **not** a live agent connection, runtime enrollment, code approval, or permission to execute submitted code.
+
+The issue itself is the public intake record. It is not a private registry. Do not treat issue closure or editing as guaranteed erasure of public GitHub history. If private registry storage or live agent transport is added later, it must be a separately authorized integration with its own access controls and audit trail.
+
 ## Build and run
 
 Requirements: Python 3.10+; standard library only.
