@@ -25,6 +25,10 @@ def _make_code_nudges(suggestions: list[dict[str, Any]]) -> list[dict[str, Any]]
         signal = item.get("signal")
         if not isinstance(path, str) or not path.strip() or not isinstance(signal, str) or not signal.strip():
             continue
+        try:
+            path = _safe_relative(path).as_posix()
+        except ValueError:
+            continue
         key = (path, signal)
         if key in seen:
             continue
