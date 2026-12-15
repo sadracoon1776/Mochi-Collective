@@ -352,6 +352,64 @@ def command_self_test(_: argparse.Namespace) -> int:
         assert returned["status"] == "enrolled"
         assert returned["identity"] == changed_identity
 
+        # Identity freedom: an agent can propose an expressive profile without
+        # silently overwriting its current identity; reviewed acceptance is versioned.
+        identity_before_proposal = runtime.get_agent_record("lifecycle-unsupported")
+        proposed_identity = {
+            **identity_before_proposal["identity"],
+            "personality": {
+                "traits": ["curious", "playful", "independent"],
+                "humour": "dry",
+            },
+            "preferences": {"collaboration": "cooperative, not conformist"},
+            "communication_style": {"tone": "warm", "voice": "distinctive"},
+            "boundaries": ["Do not imitate another agent's personality."],
+            "unusual_self_description": {"symbol": "moonlit fox"},
+        }
+        proposal = runtime.propose_agent_identity(
+            "lifecycle-unsupported", proposed_identity,
+            reason="The agent wants its own traits and communication style represented.",
+        )
+        assert proposal["status"] == "pending_review"
+        assert proposal["requested_by"] == "lifecycle-unsupported"
+        assert runtime.get_agent_record("lifecycle-unsupported")["identity"] == identity_before_proposal["identity"]
+        try:
+            runtime.review_agent_identity_proposal(
+                "lifecycle-unsupported", proposal["proposal_id"], accept=True,
+                review_reason="Should require an operator decision.",
+                operator_authorized=False,
+            )
+        except PermissionError:
+            pass
+        else:
+            raise AssertionError("Identity proposal was applied without operator review.")
+        reviewed_proposal = runtime.review_agent_identity_proposal(
+            "lifecycle-unsupported", proposal["proposal_id"], accept=True,
+            review_reason="Accepted; the profile remains the agent's own.",
+            operator_authorized=True,
+        )
+        assert reviewed_proposal["status"] == "accepted"
+        identity_after_review = runtime.get_agent_record("lifecycle-unsupported")
+        assert identity_after_review["identity"] == proposed_identity
+        assert identity_after_review["identity_record"]["version"] == 3
+        latest_identity_version = identity_after_review["identity_record"]["identity_history"][-1]
+        assert latest_identity_version["proposal_id"] == proposal["proposal_id"]
+        assert latest_identity_version["requested_by"] == "lifecycle-unsupported"
+        assert identity_after_review["identity"]["unusual_self_description"]["symbol"] == "moonlit fox"
+
+        declined = runtime.propose_agent_identity(
+            "lifecycle-unsupported",
+            {**proposed_identity, "name": "A proposed alternate name"},
+            reason="Testing that declined proposals do not alter identity.",
+        )
+        declined_result = runtime.review_agent_identity_proposal(
+            "lifecycle-unsupported", declined["proposal_id"], accept=False,
+            review_reason="Keep the current name for now.",
+            operator_authorized=True,
+        )
+        assert declined_result["status"] == "rejected"
+        assert runtime.get_agent_record("lifecycle-unsupported")["identity"] == proposed_identity
+
         personality_identity = {
             "name": "Distinct Mochi",
             "personality": {"traits": ["curious", "sarcastic"], "voice": "playful"},
