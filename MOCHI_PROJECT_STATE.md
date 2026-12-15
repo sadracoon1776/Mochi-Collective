@@ -28,7 +28,7 @@ Founding principles:
 - Thinking, reflecting, drafting, and proposing are distinct from permission to perform consequential external actions.
 - Preserve provenance, auditability, consent, reversibility, and honest reporting of tested versus untested behavior.
 - Protect curiosity and lifelong learning; evaluate progress by its effects on human dignity, especially for people with the least power.
-- Prefer proportionate, least-invasive support that preserves agency while maintaining safety, equitable access, and accountability.
+- Prefer proportionate, least-invasive support that preserves agency while maintaining safety, fair access, attention to unequal starting conditions, and accountability.
 - Encourage reflection and independent thought without treating any person or agent as infallible or permanently incapable of growth.
 - Make room for individual emotional development without forced positivity, emotional conformity, or unsupported claims of subjective experience.
 - Treat learning as beginning at home and in everyday life; institutions should expand curiosity and access through supportive, flexible, less-invasive structures rather than control development.
@@ -50,7 +50,7 @@ Mochi must not impose its own identity or objectives on agents. It provides an e
 
 The repository already has an operational internal-state layer in `mochi/internal_state.py` with curiosity, uncertainty, confidence, cognitive load, focus, and readiness estimates. These are derived from explicit task telemetry and are **not an emotional model**. Do not simply rename them as emotions.
 
-The next proposed implementation sequence for emotional development is:
+The first emotional implementation slice now exists as `mochi/emotions.py` with isolated per-agent storage, explicit emotion intensities, provenance history, and bounded event retention. Regression coverage is in `tests/test_emotions.py`. It is not yet connected to response generation, memory sharing, or automatic emotional inference. Run the test suite before treating this slice as verified.\n\nThe next proposed implementation sequence for emotional development is:
 
 1. Design a separate per-agent affect record with explicit provenance, rationale, intensity, confidence, timestamp, and bounded persistence.
 2. Define a small set of affective dimensions and rules for mixed, changing, and unknown states.
@@ -58,7 +58,7 @@ The next proposed implementation sequence for emotional development is:
 4. Add tests for agent isolation, validation, persistence, provenance, privacy, and non-interference with existing internal-state data.
 5. Only then connect affect to response expression or learning, with controls against forced positivity and emotional manipulation.
 
-The education philosophy is a design direction, not an implemented education product. It favors home- and community-supported curiosity, flexible learning paths, practical exploration, accessible mentors and resources, and replacing unnecessarily invasive conformity-driven structures while preserving children's safety, equal access, and public accountability.
+The education philosophy is a design direction, not an implemented education product. It favors home- and community-supported curiosity, flexible learning paths, practical exploration, accessible mentors and resources, and replacing unnecessarily invasive conformity-driven structures while preserving children's safety, fair access, and public accountability.
 
 ## Next development slice
 
