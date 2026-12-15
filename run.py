@@ -180,11 +180,13 @@ def command_self_test(_: argparse.Namespace) -> int:
         introduced = runtime.introduce_agent(
             agent_id="lifecycle-default",
             identity={"name": "Lifecycle Agent", "role": "verifier"},
+            declared_capabilities=["text_generation"],
         )
         assert introduced["declared_capabilities"] == ["text_generation"]
         evaluation = runtime.evaluate_agent("lifecycle-default")
-        assert evaluation["bounded_connection_possible"] is True
-        assert evaluation["result"] == "eligible_for_bounded_connection"
+        assert evaluation["result"] == "rehabilitation_plan_ready"
+        assert evaluation["available_capabilities"] == ["text_generation"]
+        assert evaluation["capability_gaps"] == []
 
         def expect_blocked(label: str, action: Any, error: type[Exception]) -> None:
             try:
@@ -261,35 +263,63 @@ def command_self_test(_: argparse.Namespace) -> int:
         assert connected["capabilities"] == ["text_generation"]
         assert runtime.disconnect_agent("lifecycle-default")
 
-        # Explicitly empty or unsupported declarations must fail evaluation and connection.
+        # Capability gaps create rehabilitation work, never an admission rejection.
         empty = runtime.introduce_agent(
             agent_id="lifecycle-empty",
             identity={"name": "Empty Capability Agent"},
             declared_capabilities=[],
         )
         empty_eval = runtime.evaluate_agent("lifecycle-empty")
-        assert empty_eval["bounded_connection_possible"] is False
-        expect_blocked(
-            "Registration after failed evaluation",
-            lambda: runtime.register_agent(
-                agent_id="lifecycle-empty",
-                identity=empty["identity"],
-                adapter=LocalDemoAdapter(),
-                consent=True,
-                operator_authorized=True,
-            ),
-            PermissionError,
+        assert empty_eval["result"] == "rehabilitation_plan_ready"
+        assert empty_eval["repair_tasks"]
+        empty_enrolled = runtime.enroll_agent(
+            agent_id="lifecycle-empty",
+            identity=empty["identity"],
+            consent=True,
+            operator_authorized=True,
         )
+        assert empty_enrolled["status"] == "enrolled"
         unsupported = runtime.introduce_agent(
             agent_id="lifecycle-unsupported",
             identity={"name": "Unsupported Agent"},
-            declared_capabilities=["shell"],
+            declared_capabilities=["shell", "file_access"],
         )
         unsupported_eval = runtime.evaluate_agent("lifecycle-unsupported")
-        assert unsupported_eval["bounded_connection_possible"] is False
+        assert unsupported_eval["capability_gaps"] == ["file_access", "shell"]
+        assert unsupported_eval["repair_tasks"]
+        unsupported_enrolled = runtime.enroll_agent(
+            agent_id="lifecycle-unsupported",
+            identity=unsupported["identity"],
+            consent=True,
+            operator_authorized=True,
+        )
+        assert unsupported_enrolled["status"] == "enrolled"
+        assert unsupported_enrolled["identity"] == unsupported["identity"]
 
-        runtime.memory.remember("Self-test memory entry.", category="test")
+        replica = runtime.replicate_agent(
+            source_agent_id="lifecycle-unsupported",
+            new_agent_id="lifecycle-replica",
+            new_name="Reclaimed Mochi",
+            operator_authorized=True,
+        )
+        assert replica["identity"]["name"] == "Reclaimed Mochi"
+        assert replica["identity"]["lineage"]["parent_agent_id"] == "lifecycle-unsupported"
+        assert replica["agent_id"] != unsupported["agent_id"]
+
+        runtime.memory.remember(
+            "Self-test memory entry.",
+            category="test",
+            agent_id="lifecycle-unsupported",
+            source="self-test",
+        )
         assert runtime.memory.recall(category="test")[0]["content"] == "Self-test memory entry."
+        archive = runtime.memory.export_archive(agent_id="lifecycle-unsupported")
+        archive_copy = MemoryStore(folder / "archive-copy.json")
+        assert archive_copy.import_archive(archive) == 1
+        assert archive_copy.import_archive(archive) == 0
+        imported = archive_copy.recall(category="test")[0]
+        assert imported["agent_id"] == "lifecycle-unsupported"
+        assert imported["trust"] == "untrusted"
 
         test_identity = {"name": "Test Agent", "role": "verifier"}
         runtime.introduce_agent(
@@ -298,7 +328,7 @@ def command_self_test(_: argparse.Namespace) -> int:
             declared_capabilities=["text_generation"],
         )
         test_evaluation = runtime.evaluate_agent("test-agent")
-        assert test_evaluation["bounded_connection_possible"] is True
+        assert test_evaluation["available_capabilities"] == ["text_generation"]
         runtime.register_agent(
             agent_id="test-agent",
             identity=test_identity,
@@ -327,7 +357,7 @@ def command_self_test(_: argparse.Namespace) -> int:
         assert persisted["status"] == "disconnected"
         assert persisted["disconnected_on_restart"] is True
         reconnect_evaluation = restarted.evaluate_agent("test-agent")
-        assert reconnect_evaluation["bounded_connection_possible"] is True
+        assert reconnect_evaluation["result"] == "rehabilitation_plan_ready"
         restarted.register_agent(
             agent_id="test-agent",
             identity=test_identity,
@@ -357,7 +387,7 @@ def command_self_test(_: argparse.Namespace) -> int:
             identity={"name": "Oversized Agent"},
             declared_capabilities=["text_generation"],
         )
-        assert restarted.evaluate_agent("oversized-agent")["bounded_connection_possible"]
+        assert restarted.evaluate_agent("oversized-agent")["available_capabilities"] == ["text_generation"]
         restarted.register_agent(
             agent_id="oversized-agent",
             identity=oversized["identity"],
@@ -407,8 +437,10 @@ def command_self_test(_: argparse.Namespace) -> int:
 
     print("PASS: MOCHI/1.0 message validation")
     print("PASS: consent and operator-authorization gates")
-    print("PASS: every agent must pass introduce/evaluate/register lifecycle")
-    print("PASS: failed evaluations, identity substitution, and capability expansion blocked")
+    print("PASS: diagnostic-first lifecycle and identity preservation")
+    print("PASS: unsupported agents enrolled for rehabilitation rather than rejected")
+    print("PASS: replication preserves lineage and distinct identity")
+    print("PASS: attributed memory archive export/import and deduplication")
     print("PASS: reviewed lesson lifecycle")
     print("PASS: persistent memory read/write")
     print("PASS: agent registration, bounded dispatch, and disconnect")
