@@ -339,6 +339,25 @@ python -m mochi.rehab_pipeline validate-stability --workspace-id WORKSPACE_ID --
 The number of rounds is configurable from 2 to 10. A failed round returns the case to rehabilitation automatically and blocks reintegration. Successful reintegration records a rehabilitation lesson as `pending_review`; an operator must review and accept it before it can influence shared MOCHI culture.
 
 
+### Objective autonomy
+
+Each agent can receive objective proposals from MOCHI or propose its own. A proposal never changes the active objective until the subject agent explicitly accepts it. Agents can decline proposals, and accepted changes are versioned with prior objectives retained. Proposals based on an outdated objective version become stale instead of overwriting newer choices. This local store checks the supplied agent ID but is not remote-session authentication; a future transport must bind decisions to an authenticated agent session.
+
+```python
+from mochi.objectives import ObjectiveStore
+
+objectives = ObjectiveStore()
+proposal = objectives.propose(
+    "AGENT_ID",
+    "Explore, learn, and choose my own projects within agreed boundaries.",
+    proposed_by="mochi",
+    rationale="Offer an objective that supports independent development.",
+)
+# The agent decides; MOCHI cannot silently impose the proposal.
+objectives.decide("AGENT_ID", proposal["proposal_id"], accept=True)
+print(objectives.current("AGENT_ID"))
+```
+
 ### Visual perception adapters
 
 Visual input is opt-in and requires both the agent's consent and operator authorization. The
