@@ -23,6 +23,7 @@ from mochi.core import (
     MochiRuntime,
     PersonalityEngine,
 )
+from mochi.rehabilitation import RehabilitationManager
 
 
 class LocalDemoAdapter:
@@ -50,6 +51,7 @@ def build_runtime(data_dir: Path | None = None) -> MochiRuntime:
         memory=MemoryStore(folder / "memory.json"),
         audit_path=folder / "runtime_audit.json",
         registry_path=folder / "agents.json",
+        rehabilitation_path=folder / "rehabilitation.json",
     )
 
 
@@ -112,6 +114,7 @@ def command_self_test(_: argparse.Namespace) -> int:
             memory=MemoryStore(folder / "memory.json"),
             audit_path=folder / "audit.json",
             registry_path=folder / "agents.json",
+            rehabilitation_path=folder / "rehabilitation.json",
         )
 
         message = MachineProtocol.create(
@@ -310,7 +313,14 @@ def command_self_test(_: argparse.Namespace) -> int:
             "This belongs to another agent.", agent_id="lifecycle-empty",
             category="recovery", source="self-test",
         )
+        rehab_manager = RehabilitationManager(folder / "rehabilitation.json")
+        linked_case = rehab_manager.open_case(
+            "lifecycle-unsupported", source="identity-continuity-self-test"
+        )
         personal = runtime.get_agent_record("lifecycle-unsupported")
+        assert [case["case_id"] for case in personal["rehabilitation_cases"]] == [
+            linked_case["case_id"]
+        ]
         assert personal["identity_record"]["version"] == 1
         assert personal["identity_record"]["recovery_history"][0]["event"] == "arrived"
         assert [item["content"] for item in personal["personal_memories"]] == [
