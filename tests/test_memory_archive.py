@@ -17,11 +17,11 @@ class MemoryArchiveTests(unittest.TestCase):
         self.temporary.cleanup()
 
     def test_conflicting_source_id_cannot_suppress_local_memory(self) -> None:
-        self.store.remember(
+        local = self.store.remember(
             "The original local memory.", agent_id="local-agent", source="local"
         )
         incoming = [{
-            "memory_id": "mem-shared",
+            "memory_id": local["memory_id"],
             "content": "A different imported memory.",
             "agent_id": "remote-agent",
             "source": "remote-archive",
