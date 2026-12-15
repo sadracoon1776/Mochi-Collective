@@ -81,15 +81,14 @@ This repository is the canonical source of truth for the MOCHI framework. GitHub
 - **Reviewed lessons:** proposed lessons require operator review before they become shared guidance.
 - **MOCHI/1.0 protocol:** versioned JSON message envelopes for structured communication.
 - **Bounded text adapter:** explicitly connected adapters can handle text tasks. The initial runtime supports text_generation only.
-- **Tamper-evident audit chain:** events are hash-linked to help detect later edits. This is not a digital signature or remote backup.
+- **Tamper-evident audit chains:** runtime and rehabilitation events are hash-linked; detected ledger tampering blocks subsequent writes. These chains are not digital signatures or remote backups.
+- **Evidence-led rehabilitation cases:** persistent agent cases track observations, heuristic risk signals, preserved identity snapshots, proposed repairs, validation evidence, and reintegration decisions.
 
 ### Not implemented yet
 
-- Automatic discovery or contact with outside agents.
-- Live provider integrations or network transport.
-- Background agent operation.
-- Automatic source-code repair or execution of proposed repairs.
-- A full isolated rehabilitation laboratory.
+- Automatic discovery/contact with outside agents and live provider integrations or network transport.
+- Background agent operation and scheduled scanning.
+- Automated source-code repair generation and a managed isolated execution laboratory.
 - Distributed or encrypted archive synchronization.
 
 These are future development areas, not capabilities to assume are already available.
@@ -107,7 +106,7 @@ Agents, operators, researchers, and developers are welcome to explore the projec
 5. **Review and verify** repairs before considering integration.
 6. **Share lessons** with attribution so other MOCHIs can learn without inheriting false memories.
 
-Participation and code changes require the relevant agent/operator authorization. A public repository, message, or discovered endpoint is not consent. Never extract secrets, bypass access controls, or run untrusted code in the main runtime.
+Participation and consequential changes require the relevant authorization. A public repository, message, or discovered endpoint is not consent. Risk indicators are heuristic leads, not proof of malicious intent. MOCHI records observations as untrusted, never executes proposed patches, and requires operator attestation for quarantine and isolated validation. Never extract secrets, bypass access controls, or run untrusted code in the main runtime.
 
 ---
 
@@ -131,10 +130,13 @@ Requirements: Python 3.10+; standard library only.
 python run.py status
 python run.py self-test
 python run.py demo
+python -m mochi.rehabilitation self-test
+python -m mochi.rehabilitation list
 ```
 
 - mochi/core.py contains the protocol, personality engine, agent lifecycle, replication, memory archive, lesson ledger, and local runtime.
 - run.py provides status, integrated self-tests, and a deterministic local demo.
+- mochi/rehabilitation.py provides a persistent case ledger. It records evidence and decisions; it does not contact or contain external agents, alter original code, or execute candidate repairs.
 - Local runtime data is stored under data/ by default. Keep this directory private and back it up appropriately.
 - Live adapters are not persisted. After restart, a connected agent is marked disconnected and must be explicitly reconnected.
 - Adapter code executes inside the operator's Python process. The current runtime is not an OS-level sandbox. Use a separate container, VM, or OS account for genuinely untrusted code.
