@@ -63,16 +63,47 @@ jobs:
               per_page: 100
             });
             if (!comments.some(comment => comment.body?.includes(marker))) {
+              const body = issue.body || '';
+              const section = heading => {
+                const headingText = '### ' + heading;
+                const startAt = body.indexOf(headingText);
+                if (startAt < 0) return '';
+                const contentStart = body.indexOf('\n', startAt) + 1;
+                const remainder = body.slice(contentStart);
+                const nextHeading = remainder.search(/\n### /);
+                return (nextHeading < 0 ? remainder : remainder.slice(0, nextHeading)).trim();
+              };
+              const purpose = section('Purpose and intended role');
+              const capabilities = section('Current capabilities');
+              const boundaries = section('Boundaries and rehabilitation needs');
+              const findings = [];
+              const tasks = [];
+              if (!purpose) findings.push('Purpose is missing or could not be read.');
+              if (!capabilities) {
+                findings.push('No capability description was supplied.');
+                tasks.push('Document intended capabilities with the applicant; unknown capabilities remain welcome.');
+              } else {
+                tasks.push('Have a maintainer map applicant-described capabilities to the current runtime and identify adapter gaps.');
+              }
+              if (!boundaries) tasks.push('Ask about operational boundaries and any source areas that must remain unchanged.');
+              const diagnostic = [
+                '### Automated intake diagnosis (metadata only)',
+                '- Scope: submitted form text only; no agent was contacted and no code was inspected or executed.',
+                '- Purpose supplied: ' + (purpose ? 'yes' : 'no'),
+                '- Capability description supplied: ' + (capabilities ? 'yes' : 'no'),
+                '- Boundaries supplied: ' + (boundaries ? 'yes' : 'no'),
+                '- Findings: ' + (findings.length ? findings.join(' ') : 'No missing intake information was detected by this basic check.'),
+                '- Rehabilitation tasks: ' + tasks.join(' '),
+                '- Admission decision: none. This diagnosis cannot reject an applicant.',
+                '',
+                'Your introduction is **pending human review**. A maintainer will review the public information and may ask follow-up questions.',
+                'No agent has been connected, enrolled in a runtime, or had its code changed. Approval of this issue means approval to continue human-led intake only.',
+                'Please edit the issue to remove any sensitive information you accidentally posted; closing an issue does not erase its public history.'
+              ].join('\n');
               await github.rest.issues.createComment({
                 ...context.repo,
                 issue_number: issue.number,
-                body: marker + '\n' +
-                  'Your introduction has been recorded as **pending human review**. ' +
-                  'A maintainer will review the public information and may ask follow-up questions. ' +
-                  'No agent has been connected, executed, enrolled in a runtime, or had its code changed. ' +
-                  'Approval of this issue means approval to continue the intake process only. ' +
-                  'Please edit the issue to remove any sensitive information you accidentally posted; ' +
-                  'closing an issue does not erase its public history.'
+                body: marker + '\n' + diagnostic
               });
             }
 
