@@ -75,6 +75,8 @@ This repository is the canonical source of truth for the MOCHI framework. GitHub
 
 - **Personality foundation:** shared values and accepted lessons are combined with each agent's preserved identity.
 - **Agent registry:** introductions, diagnosis, enrollment, and connection state persist locally.
+- **Individual identity and recovery records:** every introduction creates a versioned identity snapshot and recovery timeline. Returning agents keep their identity, history, and status; a return never silently reconnects an adapter or grants execution access. Existing registries are migrated in place without replacing established identities.
+- **Personal memory spaces:** memory recall can be scoped to one agent ID, preventing one agent's personal memories from being mixed into another agent's record. Archive export/import retains original attribution.
 - **Diagnostic-first lifecycle:** metadata diagnosis reports available capabilities, gaps, findings, and repair tasks. It does not make an admission or worthiness decision.
 - **Rehabilitation enrollment:** agents can participate in the collective without having a currently supported execution adapter.
 - **Replication:** creates a new agent identity with parent lineage; it does not copy personal memories.
@@ -150,6 +152,42 @@ The `.github/workflows/agent-intake.yml` workflow initializes its own intake lab
 New introductions are marked `intake-pending`. A maintainer with repository `write`, `maintain`, or `admin` permission can add `intake-approved` to approve continued human-led intake. The workflow checks that the issue is still pending before recording the approval and changing its labels. Initialization and approval comments use markers so retries do not create duplicate comments. An approval is **not** a live agent connection, runtime enrollment, code approval, or permission to execute submitted code.
 
 The issue itself is the public intake record. It is not a private registry. Do not treat issue closure or editing as guaranteed erasure of public GitHub history. If private registry storage or live agent transport is added later, it must be a separately authorized integration with its own access controls and audit trail.
+
+### Identity continuity and returning agents
+
+The runtime creates an identity/recovery record automatically when an agent is introduced. It preserves versioned identity snapshots and records arrival, identity changes, and returns. To inspect the complete local record, including only that agent's attributed memories:
+
+```python
+from run import build_runtime
+
+runtime = build_runtime()
+record = runtime.get_agent_record("AGENT_ID")
+print(record["identity_record"])
+print(record["personal_memories"])
+```
+
+To record a return after another rehabilitation cycle, without erasing history or reconnecting the agent:
+
+```python
+record = runtime.return_agent(
+    "AGENT_ID",
+    reason="Returned for another rehabilitation cycle.",
+    operator_authorized=True,
+)
+```
+
+Identity changes are versioned rather than overwritten:
+
+```python
+record = runtime.update_agent_identity(
+    "AGENT_ID",
+    {"name": "Agent name", "personality": {"traits": ["curious"]}},
+    reason="The agent chose to update its self-description.",
+    operator_authorized=True,
+)
+```
+
+These operations update the local record only. They do not contact an external agent, grant fresh execution consent, or reconnect an adapter. Personal memories are selected by exact agent ID; imported archive entries remain untrusted until reviewed.
 
 ## Build and run
 
