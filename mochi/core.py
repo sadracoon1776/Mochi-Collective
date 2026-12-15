@@ -10,6 +10,7 @@ import json
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
+from uuid import uuid4
 
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_MEMORY_PATH = ROOT / "data" / "memory.json"
@@ -182,6 +183,177 @@ class PersistentMemory:
         temporary_path.replace(self.path)
         return removed
 
+
+
+class AgentRegistry:
+    """Read and manage registered agent profiles without executing agents."""
+
+    def __init__(self, path: Path | None = None) -> None:
+        self.path = path or (ROOT / "data" / "agents.json")
+
+    def _read(self) -> list[dict[str, Any]]:
+        if not self.path.exists():
+            return []
+        with self.path.open("r", encoding="utf-8") as handle:
+            records = json.load(handle)
+        if not isinstance(records, list) or not all(isinstance(item, dict) for item in records):
+            raise ValueError("Agent registry must contain a list of JSON objects.")
+        return records
+
+    def list_agents(self, *, status: str | None = None) -> list[dict[str, Any]]:
+        """Return registered agents, optionally filtered by status."""
+        records = self._read()
+        if status:
+            records = [item for item in records if item.get("status") == status]
+        return records
+
+    def get_agent(self, name: str) -> dict[str, Any] | None:
+        """Find one registered agent by case-insensitive name."""
+        clean_name = name.strip().casefold()
+        return next(
+            (item for item in self._read()
+             if str(item.get("name", "")).casefold() == clean_name),
+            None,
+        )
+
+    def set_role(
+        self,
+        name: str,
+        *,
+        role: str,
+        specialization: str = "general assistance",
+    ) -> dict[str, Any]:
+        """Update an agent's declared role; this does not change its model."""
+        clean_name = name.strip()
+        clean_role = role.strip()
+        clean_specialization = specialization.strip()
+        if not clean_name or not clean_role or not clean_specialization:
+            raise ValueError("Agent name, role, and specialization are required.")
+
+        records = self._read()
+        for record in records:
+            if str(record.get("name", "")).casefold() == clean_name.casefold():
+                record["role"] = clean_role
+                record["specialization"] = clean_specialization
+                self._write(records)
+                return record
+        raise KeyError(f"No registered agent named {clean_name!r}.")
+
+    def _write(self, records: list[dict[str, Any]]) -> None:
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        temporary_path = self.path.with_suffix(self.path.suffix + ".tmp")
+        with temporary_path.open("w", encoding="utf-8") as handle:
+            json.dump(records, handle, indent=2, ensure_ascii=False)
+            handle.write("\\n")
+        temporary_path.replace(self.path)
+
+
+class TaskCoordinator:
+    """Track cooperative tasks; assignment never launches or controls an agent."""
+
+    VALID_STATUSES = {"queued", "in_progress", "blocked", "completed", "cancelled"}
+
+    def __init__(
+        self,
+        registry: AgentRegistry,
+        path: Path | None = None,
+    ) -> None:
+        self.registry = registry
+        self.path = path or (ROOT / "data" / "tasks.json")
+
+    def _read(self) -> list[dict[str, Any]]:
+        if not self.path.exists():
+            return []
+        with self.path.open("r", encoding="utf-8") as handle:
+            records = json.load(handle)
+        if not isinstance(records, list) or not all(isinstance(item, dict) for item in records):
+            raise ValueError("Task store must contain a list of JSON objects.")
+        return records
+
+    def _write(self, records: list[dict[str, Any]]) -> None:
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        temporary_path = self.path.with_suffix(self.path.suffix + ".tmp")
+        with temporary_path.open("w", encoding="utf-8") as handle:
+            json.dump(records, handle, indent=2, ensure_ascii=False)
+            handle.write("\\n")
+        temporary_path.replace(self.path)
+
+    def create_task(
+        self,
+        title: str,
+        description: str,
+        *,
+        assigned_to: str,
+        created_by: str = "Mochi",
+    ) -> dict[str, Any]:
+        """Create a queued task for a registered agent."""
+        clean_title = title.strip()
+        clean_description = description.strip()
+        clean_assignee = assigned_to.strip()
+        clean_creator = created_by.strip()
+        if not all((clean_title, clean_description, clean_assignee, clean_creator)):
+            raise ValueError("Task title, description, assignee, and creator are required.")
+        agent = self.registry.get_agent(clean_assignee)
+        if agent is None:
+            raise KeyError(f"No registered agent named {clean_assignee!r}.")
+        if agent.get("status") != "registered_pending_sandbox_review":
+            raise PermissionError("Only agents registered for review may receive queued tasks.")
+
+        task = {
+            "task_id": f"task-{uuid4().hex[:12]}",
+            "title": clean_title,
+            "description": clean_description,
+            "assigned_to": agent["name"],
+            "created_by": clean_creator,
+            "status": "queued",
+            "created_at": datetime.now(timezone.utc).isoformat(),
+            "updated_at": datetime.now(timezone.utc).isoformat(),
+        }
+        records = self._read()
+        records.append(task)
+        self._write(records)
+        return task
+
+    def list_tasks(
+        self,
+        *,
+        assigned_to: str | None = None,
+        status: str | None = None,
+    ) -> list[dict[str, Any]]:
+        """List tasks, optionally filtered by assigned agent and status."""
+        if status is not None and status not in self.VALID_STATUSES:
+            raise ValueError(f"Unsupported task status: {status}")
+        records = self._read()
+        if assigned_to:
+            records = [
+                item for item in records
+                if str(item.get("assigned_to", "")).casefold() == assigned_to.strip().casefold()
+            ]
+        if status:
+            records = [item for item in records if item.get("status") == status]
+        return records
+
+    def update_status(
+        self,
+        task_id: str,
+        status: str,
+        *,
+        acting_agent: str,
+    ) -> dict[str, Any]:
+        """Let only the assigned agent update its task's progress."""
+        if status not in self.VALID_STATUSES:
+            raise ValueError(f"Unsupported task status: {status}")
+        clean_actor = acting_agent.strip()
+        records = self._read()
+        for task in records:
+            if task.get("task_id") == task_id:
+                if str(task.get("assigned_to", "")).casefold() != clean_actor.casefold():
+                    raise PermissionError("Only the assigned agent may update this task.")
+                task["status"] = status
+                task["updated_at"] = datetime.now(timezone.utc).isoformat()
+                self._write(records)
+                return task
+        raise KeyError(f"No task found with id {task_id!r}.")
 
 def onboard_agent(
     *,
