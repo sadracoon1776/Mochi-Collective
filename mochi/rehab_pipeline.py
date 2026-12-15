@@ -38,6 +38,70 @@ class RehabilitationPipeline:
             case_id, kind, payload, operator_authorized=True
         )
 
+    @staticmethod
+    def _derive_strategy_patterns(cases: list[dict[str, Any]], accepted_lessons: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        """Derive cautious patterns only from accepted, provenance-linked recoveries."""
+        accepted_by_source: dict[str, list[dict[str, Any]]] = {}
+        for lesson in accepted_lessons:
+            if lesson.get("status") == "accepted":
+                accepted_by_source.setdefault(str(lesson.get("source", "")), []).append(lesson)
+        aggregates: dict[tuple[str, str], dict[str, Any]] = {}
+        for case in cases:
+            artifacts = case.get("artifacts", [])
+            payloads = [item.get("payload", {}) for item in artifacts if isinstance(item, dict)]
+            recovered = [item for item in payloads if item.get("workspace_id") and item.get("candidate_sha256") and any(
+                a.get("artifact_type") == "reintegrated" and a.get("payload", {}).get("candidate_sha256") == item.get("candidate_sha256")
+                for a in artifacts if isinstance(a, dict))]
+            if not recovered:
+                continue
+            source = f"rehabilitation:{case.get('agent_id', '')}"
+            lessons = accepted_by_source.get(source, [])
+            hashes = {item.get("candidate_sha256") for item in recovered}
+            linked = [lesson for lesson in lessons if any(f"candidate_sha256={value}" in str(lesson.get("evidence", "")) for value in hashes)]
+            if not linked:
+                continue
+            findings = [finding for payload in payloads if payload.get("artifact_type") == "static_inspection" for finding in payload.get("findings", [])]
+            proposals = [payload for payload in payloads if payload.get("artifact_type") == "repair_proposed"]
+            failed = any(payload.get("artifact_type") == "restricted_test_evidence" and not payload.get("passed") for payload in payloads)
+            for proposal in proposals:
+                for finding in [item for item in findings if item.get("path") == proposal.get("path")]:
+                    signal = str(finding.get("signal", "unknown"))
+                    context = str(finding.get("detail") or "reviewed targeted repair")
+                    key = (signal, context)
+                    item = aggregates.setdefault(key, {"signal": signal, "repair_context": context, "successful_recoveries": 0, "failed_validation_cases": 0, "lesson_ids": set(), "case_ids": set(), "hashes": set()})
+                    item["successful_recoveries"] += 1
+                    item["failed_validation_cases"] += int(failed)
+                    item["lesson_ids"].update(x.get("lesson_id") for x in linked if x.get("lesson_id"))
+                    if case.get("case_id"): item["case_ids"].add(case["case_id"])
+                    item["hashes"].update(x for x in hashes if x)
+        result = []
+        for item in aggregates.values():
+            count = item["successful_recoveries"]
+            result.append({"signal": item["signal"], "repair_context": item["repair_context"],
+                "successful_recoveries": count, "failed_validation_cases": item["failed_validation_cases"],
+                "confidence": "low" if count < 3 else ("moderate" if count < 8 else "strong"),
+                "accepted_lesson_ids": sorted(item["lesson_ids"]), "case_ids": sorted(item["case_ids"]),
+                "candidate_hashes": sorted(item["hashes"]),
+                "interpretation": "Historical association, not proof that this strategy caused recovery or will work again."})
+        return sorted(result, key=lambda x: (-x["successful_recoveries"], x["signal"]))
+
+    def build_strategy_report(self, *, operator_authorized: bool, workspace_id: str | None = None) -> dict[str, Any]:
+        """Summarize repair history; pending and rejected lessons never train recommendations."""
+        if not operator_authorized:
+            raise PermissionError("Operator authorization is required to review rehabilitation strategies.")
+        cases = self.manager.list_cases()
+        accepted = self.lessons.list(status="accepted")
+        patterns = self._derive_strategy_patterns(cases, accepted)
+        report = {"created_at": datetime.now(timezone.utc).isoformat(), "case_count": len(cases),
+            "accepted_lesson_count": len(accepted), "pattern_count": len(patterns), "patterns": patterns,
+            "knowledge_policy": "Only accepted lessons linked by agent source and exact candidate hash to a reintegrated case contribute. Pending and rejected lessons are excluded.",
+            "limitations": "Patterns are descriptive associations, not causal proof, automatic code changes, or safety guarantees."}
+        if workspace_id:
+            manifest, _ = self.workspace._load(workspace_id)
+            report["workspace_id"] = workspace_id
+            artifact = self._attach(manifest["case_id"], "strategy_report", report)
+            return {"report": report, "case_artifact": artifact}
+        return {"report": report}
     def build_repair_plan(self, workspace_id: str, *, operator_authorized: bool) -> dict[str, Any]:
         if not operator_authorized:
             raise PermissionError("Operator authorization is required to build a repair plan.")
@@ -45,6 +109,7 @@ class RehabilitationPipeline:
         if not manifest.get("inspections"):
             raise ValueError("Run static inspection before building a repair plan.")
         latest = manifest["inspections"][-1]
+        knowledge = self._derive_strategy_patterns(self.manager.list_cases(), self.lessons.list(status="accepted"))
         tasks = []
         for index, finding in enumerate(latest.get("findings", []), start=1):
             suggestion = next((item for item in latest.get("repair_suggestions", [])
@@ -56,6 +121,7 @@ class RehabilitationPipeline:
                 "finding": finding.get("detail", ""),
                 "recommended_action": suggestion.get("suggested_action", "Review intended behavior manually."),
                 "required_tests": ["regression_test_for_original_behavior", "negative_test_for_flagged_behavior", "identity_and_boundary_regression"],
+                "reviewed_strategy_hints": [{"repair_context": pattern["repair_context"], "successful_recoveries": pattern["successful_recoveries"], "confidence": pattern["confidence"], "accepted_lesson_ids": pattern["accepted_lesson_ids"]} for pattern in knowledge if pattern["signal"] == str(finding.get("signal"))],
                 "status": "planning_only_no_code_generated",
             })
         plan = {
@@ -474,6 +540,11 @@ def main() -> int:
     parser = argparse.ArgumentParser(description="MOCHI case-linked rehabilitation pipeline")
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("self-test")
+    strategies = commands.add_parser("strategies")
+    strategies.add_argument("--operator-authorized", action="store_true")
+    strategies.add_argument("--workspace-id")
+    strategies.add_argument("--data-path", type=Path)
+    strategies.add_argument("--workspace-root", type=Path)
     stage_cmd = commands.add_parser("stage")
     stage_cmd.add_argument("--source", type=Path, required=True)
     stage_cmd.add_argument("--case-id", required=True)
@@ -527,7 +598,9 @@ def main() -> int:
     manager = RehabilitationManager(args.data_path) if getattr(args, "data_path", None) else RehabilitationManager()
     workspace = RehabilitationWorkspace(args.workspace_root) if getattr(args, "workspace_root", None) else RehabilitationWorkspace()
     pipeline = RehabilitationPipeline(manager, workspace)
-    if args.command == "stage":
+    if args.command == "strategies":
+        result = pipeline.build_strategy_report(operator_authorized=args.operator_authorized, workspace_id=args.workspace_id)
+    elif args.command == "stage":
         result = pipeline.stage(args.source, args.case_id, operator_authorized=args.operator_authorized)
     elif args.command == "inspect":
         result = pipeline.inspect(args.workspace_id, operator_authorized=args.operator_authorized)
