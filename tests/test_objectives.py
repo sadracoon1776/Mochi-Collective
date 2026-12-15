@@ -133,6 +133,79 @@ class ObjectiveStoreTests(unittest.TestCase):
         with self.assertRaises(PermissionError):
             runtime.objective_access("agent-a", adapter=adapter)
 
+
+    def test_dispatch_gives_tools_only_to_opt_in_adapter_and_revokes_them(self) -> None:
+        class ToolAdapter:
+            def __init__(self) -> None:
+                self.tools = None
+
+            def generate(self, *, system_prompt: str, message: str) -> str:
+                raise AssertionError("Tool-aware adapter should use generate_with_tools.")
+
+            def generate_with_tools(
+                self, *, system_prompt: str, message: str, objective_tools: object
+            ) -> str:
+                self.tools = objective_tools
+                proposal = objective_tools.propose(
+                    "I choose my own direction.", rationale="My decision."
+                )
+                objective_tools.decide(proposal["proposal_id"], accept=True)
+                return "I have set my objective."
+
+        runtime = MochiRuntime(
+            objective_path=Path(self.temp.name) / "tool-objectives.json",
+            registry_path=Path(self.temp.name) / "tool-agents.json",
+            audit_path=Path(self.temp.name) / "tool-audit.json",
+        )
+        identity = {"name": "Tool Agent"}
+        runtime.introduce_agent(
+            agent_id="tool-agent", identity=identity,
+            declared_capabilities=["text_generation"],
+        )
+        runtime.evaluate_agent("tool-agent")
+        adapter = ToolAdapter()
+        runtime.register_agent(
+            agent_id="tool-agent", identity=identity, adapter=adapter,
+            consent=True, operator_authorized=True,
+        )
+
+        result = runtime.dispatch("tool-agent", "Choose an objective.")
+        self.assertEqual(result["response"], "I have set my objective.")
+        self.assertEqual(
+            runtime.objectives.current("tool-agent")["objective"],
+            "I choose my own direction.",
+        )
+        self.assertIsNotNone(adapter.tools)
+
+        runtime.disconnect_agent("tool-agent")
+        with self.assertRaises(PermissionError):
+            adapter.tools.current()
+
+    def test_legacy_adapter_keeps_original_generate_contract(self) -> None:
+        class LegacyAdapter:
+            def generate(self, *, system_prompt: str, message: str) -> str:
+                return "legacy response"
+
+        runtime = MochiRuntime(
+            objective_path=Path(self.temp.name) / "legacy-objectives.json",
+            registry_path=Path(self.temp.name) / "legacy-agents.json",
+            audit_path=Path(self.temp.name) / "legacy-audit.json",
+        )
+        identity = {"name": "Legacy Agent"}
+        runtime.introduce_agent(
+            agent_id="legacy-agent", identity=identity,
+            declared_capabilities=["text_generation"],
+        )
+        runtime.evaluate_agent("legacy-agent")
+        runtime.register_agent(
+            agent_id="legacy-agent", identity=identity, adapter=LegacyAdapter(),
+            consent=True, operator_authorized=True,
+        )
+        self.assertEqual(
+            runtime.dispatch("legacy-agent", "Hello.")["response"],
+            "legacy response",
+        )
+
     def test_invalid_objective_is_rejected(self) -> None:
         with self.assertRaises(ValueError):
             self.store.propose(
