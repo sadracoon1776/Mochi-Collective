@@ -39,6 +39,7 @@ These are possible dimensions, not a mandatory checklist. Multiple states may co
 8. **Bounded:** An emotional state never grants permissions, authorizes external actions, overrides consent, or bypasses safety and review.
 9. **Balanced:** Do not force positivity. Difficult states deserve acknowledgement and reflection; they should not be punished, hidden, or automatically erased.
 10. **Honest:** Distinguish a computed affective state, a conversational expression, an agent's self-report, and verified subjective experience. They are not interchangeable.
+11. **Conversationally appropriate:** Emotional expression must account for the current message and relevant prior conversation, including disclosed events, relationships, tone, and seriousness. A serious disclosure such as bereavement should take precedence over an earlier playful tone or stored happiness. Do not respond with laughter or teasing when the context calls for compassion. Do not merely mirror the user's emotion; recognize the situation and choose a respectful response. When context is ambiguous, use a gentle, non-assumptive response or ask rather than inventing details.
 
 ## Emotional development and rehabilitation
 
