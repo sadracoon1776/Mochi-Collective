@@ -30,7 +30,7 @@ class MemoryArchiveTests(unittest.TestCase):
         records = self.store.export_archive()
         imported = next(item for item in records if item["agent_id"] == "remote-agent")
         self.assertNotEqual(imported["memory_id"], "mem-shared")
-        self.assertEqual(imported["source_memory_id"], "mem-shared")
+        self.assertEqual(imported["source_memory_id"], local["memory_id"])
         self.assertEqual(imported["trust"], "untrusted")
         self.assertEqual(self.store.import_archive(incoming), 0)
         self.assertEqual(
