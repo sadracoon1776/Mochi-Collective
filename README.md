@@ -191,17 +191,23 @@ The committed `sources.txt` registry is intentionally empty. Add only public HTT
 
 ### Case-linked rehabilitation pipeline
 
-The higher-level pipeline keeps the case ledger and working copy synchronized. A case must first be moved into the `rehabilitation` state by an authorized operator. The pipeline then stages the source, attaches inspection findings, records repair proposals and approvals, enters validation, stores the test evidence digest, and checks the exact candidate hash before reintegration.
+The higher-level pipeline keeps the case ledger and working copy synchronized. A case must first be opened and moved into the `rehabilitation` state by an authorized operator. The pipeline then stages the source, attaches inspection findings, records repair proposals and approvals, enters validation, stores the test evidence digest, and checks the exact candidate hash before reintegration. Docker must already have the approved test image locally; the runner uses `--pull=never` so test execution does not trigger an implicit image download.
 
-Use `python -m mochi.rehab_pipeline --help` for command options. Typical sequence:
+Use `python -m mochi.rehabilitation --help` and `python -m mochi.rehab_pipeline --help` for command options. Typical sequence:
 
 ```bash
+python -m mochi.rehabilitation open --agent-id AGENT_ID --source "operator-approved local source"
+python -m mochi.rehabilitation transition --case-id CASE_ID --target observing --evidence "Initial source review started" --operator-authorized
+python -m mochi.rehabilitation transition --case-id CASE_ID --target rehabilitation --evidence "Operator approved controlled rehabilitation" --operator-authorized
+docker pull python:3.12.8-slim
 python -m mochi.rehab_pipeline stage --source ./agent-source --case-id CASE_ID --operator-authorized
 python -m mochi.rehab_pipeline inspect --workspace-id WORKSPACE_ID --operator-authorized
 python -m mochi.rehab_pipeline propose --workspace-id WORKSPACE_ID --file agent.py --text-file repaired-agent.py --description "Targeted repair" --operator-authorized
 python -m mochi.rehab_pipeline approve --workspace-id WORKSPACE_ID --repair-id REPAIR_ID --reason "Reviewed diff and approved" --operator-authorized
 python -m mochi.rehab_pipeline validate --workspace-id WORKSPACE_ID --operator-authorized
 python -m mochi.rehab_pipeline reintegrate --workspace-id WORKSPACE_ID --evidence "Reviewed matching test report and candidate hash" --operator-authorized
+# If validation fails, return the case to rehabilitation before proposing another repair:
+python -m mochi.rehabilitation transition --case-id CASE_ID --target rehabilitation --evidence "Validation failed; repair needs revision" --operator-authorized
 ```
 
 A failed or unavailable Docker run is recorded as failed validation, not as a pass. The operator can return the case to rehabilitation for another repair. The pipeline records evidence; it does not automatically copy candidate code into a live agent or grant external permissions.
