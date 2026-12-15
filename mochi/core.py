@@ -577,7 +577,12 @@ class MochiRuntime:
         audit_path: Path | None = None,
         registry_path: Path | None = None,
         rehabilitation_path: Path | None = None,
+        objective_path: Path | None = None,
     ) -> None:
+        # Imported lazily because ObjectiveStore reuses the JSON helpers in this module.
+        from .objectives import ObjectiveStore
+
+        self.objectives = ObjectiveStore(objective_path or DATA_DIR / "objectives.json")
         self.personality = personality or PersonalityEngine()
         self.lessons = lessons or LessonLedger()
         self.memory = memory or MemoryStore()
