@@ -234,7 +234,7 @@ class RehabilitationPipeline:
         }
         artifact = self._attach(manifest["case_id"], "candidate_generation_provenance", provenance)
         return {**proposal, "generation_provenance": provenance, "provenance_artifact": artifact}
-        def approve_repair(
+    def approve_repair(
         self, workspace_id: str, repair_id: str, *, approval_reason: str,
         operator_authorized: bool,
     ) -> dict[str, Any]:
