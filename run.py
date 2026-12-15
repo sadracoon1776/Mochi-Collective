@@ -370,7 +370,7 @@ def command_self_test(_: argparse.Namespace) -> int:
         assert runtime.memory.recall(category="test")[0]["content"] == "Self-test memory entry."
         archive = runtime.memory.export_archive(agent_id="lifecycle-unsupported")
         archive_copy = MemoryStore(folder / "archive-copy.json")
-        assert archive_copy.import_archive(archive) == 1
+        assert archive_copy.import_archive(archive) == len(archive)
         assert archive_copy.import_archive(archive) == 0
         imported = archive_copy.recall(category="test")[0]
         assert imported["agent_id"] == "lifecycle-unsupported"
