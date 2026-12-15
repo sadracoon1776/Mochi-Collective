@@ -266,13 +266,15 @@ class RehabilitationManager:
         self._save(data)
         return json.loads(json.dumps(artifact))
 
-    def record_validation(self, case_id: str, *, isolated_workspace_attested: bool, tests_passed: bool, evidence: str, evidence_sha256: str, candidate_sha256: str, workspace_id: str, operator_authorized: bool) -> dict[str, Any]:
+    def record_validation(self, case_id: str, *, isolated_workspace_attested: bool, tests_passed: bool, evidence: str, evidence_sha256: str, candidate_sha256: str, workspace_id: str, isolation_basis: str, operator_authorized: bool) -> dict[str, Any]:
         if not operator_authorized:
             raise PermissionError("Operator authorization is required to record validation.")
         if not isolated_workspace_attested:
             raise PermissionError("Validation requires an operator-attested isolated workspace.")
         if not isinstance(evidence, str) or not evidence.strip():
             raise ValueError("Validation evidence is required.")
+        if not isinstance(isolation_basis, str) or not isolation_basis.strip():
+            raise ValueError("A description of the recorded isolation configuration is required.")
         if not re.fullmatch(r"[a-fA-F0-9]{64}", evidence_sha256) or not re.fullmatch(r"[a-fA-F0-9]{64}", candidate_sha256):
             raise ValueError("Validation evidence and candidate SHA-256 hashes are required.")
         if not re.fullmatch(r"lab-[a-f0-9]{12}", workspace_id):
@@ -285,11 +287,13 @@ class RehabilitationManager:
             "passed": bool(tests_passed), "isolated_workspace_attested": True,
             "evidence": evidence.strip(), "evidence_sha256": evidence_sha256.lower(),
             "candidate_sha256": candidate_sha256.lower(), "workspace_id": workspace_id,
-            "recorded_at": now(), "trust": "operator_attested",
+            "isolation_basis": isolation_basis.strip(),
+            "recorded_at": now(), "trust": "operator_authorized_runner_report",
         }
         self._event(data, case_id, "validation_recorded", {
             "passed": result["passed"], "evidence_sha256": result["evidence_sha256"],
             "candidate_sha256": result["candidate_sha256"], "workspace_id": workspace_id,
+            "isolation_basis": result["isolation_basis"],
         })
         case["validation"] = result
         for repair in case["repairs"]:
@@ -319,7 +323,7 @@ def self_test() -> None:
         repair = manager.propose_repair(cid, "Remove the unsafe behavior while preserving identity.", original_sha256="a" * 64)
         assert repair["status"] == "proposed"
         manager.transition(cid, "validation", operator_authorized=True, evidence="Candidate reviewed; isolated test run is ready.")
-        manager.record_validation(cid, isolated_workspace_attested=True, tests_passed=True, evidence="Synthetic regression suite passed.", evidence_sha256=digest("synthetic-evidence"), candidate_sha256="b" * 64, workspace_id="lab-aaaaaaaaaaaa", operator_authorized=True)
+        manager.record_validation(cid, isolated_workspace_attested=True, tests_passed=True, evidence="Synthetic regression suite passed.", evidence_sha256=digest("synthetic-evidence"), candidate_sha256="b" * 64, workspace_id="lab-aaaaaaaaaaaa", isolation_basis="synthetic self-test; no code executed", operator_authorized=True)
         manager.transition(cid, "reintegrated", operator_authorized=True, evidence="Operator approved reintegration after passing validation.")
         assert manager.list_cases()[0]["state"] == "reintegrated"
         assert manager.verify_audit()["valid"]
