@@ -96,6 +96,7 @@ class RehabilitationManager:
                 "evidence_sha256": validation.get("evidence_sha256"),
                 "candidate_sha256": validation.get("candidate_sha256"),
                 "workspace_id": validation.get("workspace_id"),
+                "isolation_basis": validation.get("isolation_basis"),
             }
             if expected != event:
                 raise ValueError("Case validation record differs from its audit history.")
