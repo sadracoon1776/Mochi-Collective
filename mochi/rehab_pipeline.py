@@ -59,6 +59,7 @@ class RehabilitationPipeline:
             "method": report["method"],
             "finding_count": len(report["findings"]),
             "findings": report["findings"],
+            "repair_suggestions": report["repair_suggestions"],
             "interpretation": report["interpretation"],
         })
         return {"report": report, "case_artifact": artifact}
