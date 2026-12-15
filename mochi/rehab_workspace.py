@@ -371,7 +371,9 @@ class RehabilitationWorkspace:
             "docker", "run", "--rm", "--cidfile", str(cid_file),
             "--network", "none", "--read-only",
             "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
-            "--pids-limit", "64", "--memory", "512m", "--cpus", "1",
+            "--ipc", "private", "--pids-limit", "64", "--memory", "512m",
+            "--memory-swap", "512m", "--cpus", "1",
+            "--ulimit", "nofile=256:256", "--ulimit", "nproc=64:64",
             "--user", "65534:65534", "--tmpfs", "/tmp:rw,noexec,nosuid,size=64m",
             "--mount", f"type=bind,src={candidate},dst=/workspace,readonly",
             "--workdir", "/workspace", image,
@@ -406,6 +408,20 @@ class RehabilitationWorkspace:
         finally:
             if cid_file.exists():
                 cid_file.unlink()
+        post_test_matches = True
+        try:
+            for record in manifest["files"]:
+                relative = _safe_relative(record["path"])
+                candidate_file = candidate / Path(*relative.parts)
+                if not candidate_file.is_file() or _hash_file(candidate_file) != record["candidate_sha256"]:
+                    post_test_matches = False
+                    break
+        except (OSError, ValueError):
+            post_test_matches = False
+        if not post_test_matches:
+            passed = False
+            error = "candidate_changed_during_test"
+            output = (output + "\\nCandidate integrity changed during test; result invalidated.")[:MAX_OUTPUT]
         report = {
             "created_at": _now(), "runner": "docker_disposable_container",
             "image": image, "network": "disabled",
