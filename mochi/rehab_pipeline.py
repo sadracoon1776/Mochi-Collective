@@ -334,6 +334,15 @@ def self_test() -> None:
         wid = staged["workspace"]["workspace_id"]
         inspection = pipeline.inspect(wid, operator_authorized=True)
         assert inspection["report"]["findings"] == []
+        assert inspection["repair_plan"]["finding_count"] == 0
+        comparison = pipeline.compare_capabilities(
+            wid, before=["text_generation", "memory"],
+            after=["text_generation", "memory", "repair_planning"],
+            verified_after=["text_generation", "memory"],
+            operator_authorized=True,
+        )
+        assert comparison["comparison"]["newly_declared"] == ["repair_planning"]
+        assert comparison["comparison"]["declared_but_unverified"] == ["repair_planning"]
         proposed = pipeline.propose_repair(
             wid, "agent.py", "def safe():\n    return True\n",
             description="Synthetic no-op candidate proposal.", operator_authorized=True,
@@ -342,26 +351,36 @@ def self_test() -> None:
             wid, proposed["workspace_repair"]["repair_id"],
             approval_reason="Synthetic test approval.", operator_authorized=True,
         )
-        # Replace only the runner in this unit test; never execute candidate code in CI.
+        # Use a test double; CI never executes candidate code.
+        attempts = {"count": 0}
         def synthetic_runner(workspace_id: str, *, operator_authorized: bool, timeout_seconds: int = 120) -> dict[str, Any]:
+            attempts["count"] += 1
             data, folder = pipeline.workspace._load(workspace_id)
+            passed = attempts["count"] != 1
             report = {
-                "created_at": "synthetic-test", "runner": "synthetic_test_double",
+                "created_at": f"synthetic-test-{attempts['count']}", "runner": "synthetic_test_double",
                 "image": "none", "network": "disabled",
                 "candidate_tree_sha256": _tree_digest(data["files"]),
                 "approved_repair_ids": [item["repair_id"] for item in data["repairs"] if item["status"] == "approved"],
-                "passed": True, "returncode": 0, "error": None, "output": "synthetic tests passed",
+                "passed": passed, "returncode": 0 if passed else 1,
+                "error": None if passed else "synthetic_regression",
+                "output": "synthetic tests passed" if passed else "synthetic regression detected",
+                "duration_seconds": 0.01,
             }
             data["validation"] = report
             _event(data, "candidate_validation_completed", {
-                "passed": True, "candidate_tree_sha256": report["candidate_tree_sha256"],
-                "error": None, "approved_repair_ids": report["approved_repair_ids"],
+                "passed": passed, "candidate_tree_sha256": report["candidate_tree_sha256"],
+                "error": report["error"], "approved_repair_ids": report["approved_repair_ids"],
             })
             pipeline.workspace._save(data, folder)
             return report
         pipeline.workspace.validate_docker = synthetic_runner
-        validation = pipeline.validate(wid, operator_authorized=True)
-        assert validation["report"]["passed"] is True
+        failed = pipeline.validate(wid, operator_authorized=True)
+        assert failed["report"]["passed"] is False
+        assert failed["case_state"] == "rehabilitation"
+        stability = pipeline.validate_stability(wid, operator_authorized=True, rounds=3)
+        assert stability["stability"]["stable"] is True
+        assert stability["stability"]["completed_rounds"] == 3
         candidate_file = root / "labs" / wid / "candidate" / "agent.py"
         candidate_bytes = candidate_file.read_bytes()
         candidate_file.write_bytes(candidate_bytes + b"# tampered after tests\\n")
@@ -377,8 +396,11 @@ def self_test() -> None:
             evidence="Synthetic passing test evidence and matching candidate hash reviewed.",
         )
         assert result["case"]["state"] == "reintegrated"
+        assert result["lesson_status"] == "pending_review"
+        assert result["lesson_candidate"]["status"] == "pending_review"
+        assert pipeline.lessons.list(status="pending_review")[0]["category"] == "rehabilitation"
         assert manager.verify_audit()["valid"]
-        assert len(manager.list_cases()[0]["artifacts"]) >= 6
+        assert len(manager.list_cases()[0]["artifacts"]) >= 8
     print("MOCHI REHABILITATION PIPELINE SELF-TEST: ALL CHECKS PASSED")
 
 
