@@ -1176,6 +1176,22 @@ class MochiRuntime:
         })
         return self.get_agent_record(key)
 
+    def objective_access(self, agent_id: str, *, adapter: AgentAdapter):
+        """Issue an owner-scoped objective capability to the registered adapter.
+
+        The caller must possess the exact adapter object registered for this
+        connected agent. This protects the local host API from arbitrary ID
+        selection; it is not authentication for an untrusted remote process.
+        """
+        key = agent_id.strip()
+        profile = self._agents.get(key)
+        if profile is None or profile.get("status") != "connected":
+            raise PermissionError("Objective access requires a connected agent.")
+        if self._adapters.get(key) is not adapter:
+            raise PermissionError("Objective access requires the registered adapter instance.")
+        from .objectives import AgentObjectiveAccess
+        return AgentObjectiveAccess(self.objectives, key)
+
     def list_agents(self) -> list[dict[str, Any]]:
         return [json.loads(json.dumps(item)) for item in self._agents.values()]
 
