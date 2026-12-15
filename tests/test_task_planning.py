@@ -54,7 +54,7 @@ class AgentTaskPlanningTests(unittest.TestCase):
             self.planner.update_step(plan["plan_id"], plan["steps"][0]["step_id"], "teleport")
         with self.assertRaises(ValueError):
             self.planner.reorder_steps(plan["plan_id"], [plan["steps"][0]["step_id"]])
-        with self.assertRaises(KeyError):
+        with self.assertRaises(ValueError):
             self.planner.get_plan("../escape")
 
     def test_plans_are_private_to_the_workspace_owner(self) -> None:
