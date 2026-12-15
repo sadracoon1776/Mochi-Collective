@@ -144,7 +144,8 @@ def _scan_tree(source: Path) -> list[tuple[Path, Path]]:
         dirs[:] = kept
         for name in files:
             item = base / name
-            if name.lower() in SKIP_NAMES or item.suffix.lower() in SKIP_SUFFIXES:
+            if (name.lower() in SKIP_NAMES or name.lower().startswith(".env.")
+                    or item.suffix.lower() in SKIP_SUFFIXES):
                 continue
             if item.is_symlink():
                 raise ValueError(f"Symlink files are not accepted: {item}")
@@ -455,6 +456,19 @@ class RehabilitationWorkspace:
                 raise ValueError("Candidate file missing or unsafe: " + record["path"])
             if _hash_file(candidate_file) != record["candidate_sha256"]:
                 raise ValueError("Candidate hash mismatch; review and record the edit first: " + record["path"])
+        image_id = None
+        try:
+            image_check = subprocess.run(
+                ["docker", "image", "inspect", "--format={{.Id}}", image],
+                capture_output=True, text=True, timeout=10, check=False,
+                env={"PATH": os.environ.get("PATH", "/usr/bin:/bin")},
+            )
+            candidate_image_id = image_check.stdout.strip()
+            if image_check.returncode == 0 and re.fullmatch(r"sha256:[a-f0-9]{64}", candidate_image_id):
+                image_id = candidate_image_id
+        except (OSError, subprocess.TimeoutExpired):
+            image_id = None
+        image_reference = image_id or image
         cid_file = folder / "container.cid"
         if cid_file.exists():
             cid_file.unlink()
@@ -467,7 +481,7 @@ class RehabilitationWorkspace:
             "--ulimit", "nofile=256:256", "--ulimit", "nproc=64:64",
             "--user", "65534:65534", "--tmpfs", "/tmp:rw,noexec,nosuid,size=64m",
             "--mount", f"type=bind,src={candidate},dst=/workspace,readonly",
-            "--workdir", "/workspace", image,
+            "--workdir", "/workspace", image_reference,
             "python", "-I", "-S", "-m", "unittest", "discover",
             "-s", "/workspace", "-p", "test*.py",
         ]
@@ -524,7 +538,7 @@ class RehabilitationWorkspace:
             output = (output + "\nCandidate integrity changed during test; result invalidated.")[:MAX_OUTPUT]
         report = {
             "created_at": _now(), "runner": "docker_disposable_container",
-            "image": image, "image_pull_policy": "never", "network": "disabled",
+            "image": image, "image_id": image_id, "image_pull_policy": "never", "network": "disabled",
             "candidate_tree_sha256": _tree_digest(manifest["files"]),
             "approved_repair_ids": [item["repair_id"] for item in manifest["repairs"] if item["status"] == "approved"], "candidate_mount": "read_only",
             "container_root": "read_only", "capabilities": "dropped_all",
