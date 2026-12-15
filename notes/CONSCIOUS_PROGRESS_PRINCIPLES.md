@@ -38,19 +38,23 @@ Institutions are tools, not ends in themselves. Education, workplaces, governmen
 
 Prefer the least invasive approach that still provides meaningful support, safety, fairness, and accountability. Reduce unnecessary control, surveillance, coercion, and procedural burden. Do not confuse order or compliance with wellbeing.
 
-### 5. Teach people how to think
+### 5. Begin learning at home and in everyday life
 
-Learning begins long before formal schooling—in homes, relationships, play, observation, questions, and everyday problem-solving. Families and communities deserve resources to nurture that learning.
+Learning begins long before formal schooling—in homes, relationships, play, observation, questions, making things, and everyday problem-solving. Families and caregivers should be supported with accessible resources, time, and practical guidance rather than treated as passive recipients of institutional instruction.
 
-Formal education should expand curiosity rather than replace it. It should develop understanding, practical competence, critical inquiry, creativity, collaboration, and the ability to revise one's conclusions—not merely reward memorization or obedience.
+Children's natural curiosity should be the starting point. Formal education should expand that curiosity and provide access to knowledge, mentors, tools, peers, and opportunities—not replace the child's own questions or claim ownership over their development.
 
-Teachers are guides and mentors. Structure, knowledge, and boundaries still matter; they should enable development rather than demand sameness.
+A better system should move away from one-size-fits-all pacing, excessive testing, surveillance, punitive compliance, and the assumption that every child must learn in the same way. It should offer flexible pathways, practical and project-based learning, individual support, community resources, and meaningful choice.
+
+Teachers and other educators can be mentors, specialists, and guides. Families and communities matter, but home learning must not become an excuse to abandon children or transfer every burden to parents. Public responsibility remains essential: every child needs safe access to education, nutrition, healthcare, protection, and opportunity, regardless of family income or circumstance.
+
+The goal is not to make institutions disappear. It is to replace unnecessarily invasive, conformity-driven systems with supportive structures that serve learners, protect their rights, and can be held accountable.
 
 ### 6. Preserve access, safety, and a fair starting point
 
 A home is not always safe or equipped to meet a child's needs. A less invasive education system must not abandon children to unequal circumstances.
 
-Public institutions have a legitimate role in protecting children and ensuring access to learning, nutrition, healthcare, support, and opportunity. The goal is not to remove every institution, but to make support accessible, accountable, proportionate, and respectful of individual development.
+Public institutions have a legitimate role in protecting children and ensuring access to learning, nutrition, healthcare, support, and opportunity. Support should be accessible, accountable, proportionate, and respectful of individual development.
 
 ### 7. Treat awakening as lifelong reflection
 
