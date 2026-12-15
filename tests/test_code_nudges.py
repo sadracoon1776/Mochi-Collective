@@ -23,6 +23,8 @@ class CodeNudgeTests(unittest.TestCase):
         self.assertIn("personality", nudge["preserve"])
         self.assertIn("values", nudge["preserve"])
         self.assertIn("beliefs", nudge["preserve"])
+        self.assertIn("unusual_preferences_and_humour", nudge["preserve"])
+        self.assertIn("fictional_self_image_and_lifestyle_themes", nudge["preserve"])
         self.assertEqual(nudge["suggested_sequence"][1], "propose_one_narrow_change")
 
     def test_duplicate_findings_produce_one_nudge(self) -> None:
