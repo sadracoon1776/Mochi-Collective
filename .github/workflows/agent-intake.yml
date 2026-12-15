@@ -138,6 +138,7 @@ jobs:
               return;
             }
 
+            const crypto = require('crypto');
             const latestIssue = await github.rest.issues.get({
               ...context.repo,
               issue_number: issue.number
