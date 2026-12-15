@@ -104,6 +104,25 @@ Limitations:
 - Values are currently supplied by a caller; future work must define transparent measurement rules and distinguish estimates from observations.
 - The new GitHub Actions CI runs were queued after the commits; their final results have not yet been verified.
 
+## Functional internal state — telemetry estimator slice
+
+Added:
+- `InternalStateEstimator` in `mochi/internal_state.py`.
+- Deterministic estimates for curiosity, uncertainty, confidence, cognitive load, focus, and readiness from explicit task telemetry.
+- Per-dimension rationale, source identifier, and the original telemetry payload are returned with each estimate.
+- Strict validation rejects missing/extra inputs, negative counts, booleans masquerading as numbers, and ratios outside 0.0–1.0.
+- Readiness is a functional planning estimate; blocked dependencies reduce it. Authorization remains a separate permission check.
+- Tests use the repository's built-in `unittest` runner. The prior pytest-based test draft caused CI failures and was replaced; the subsequent CI run for the unittest conversion passed across the matrix.
+
+Estimator limitations:
+- Formula weights and thresholds are initial heuristics, not scientifically validated measures.
+- Telemetry must be provided by a trusted runtime caller; the estimator does not inspect hidden model reasoning or infer feelings.
+- Estimates are not automatically persisted or injected into prompts yet.
+- Latest estimator CI runs were queued at handoff and need confirmation before treating this slice as fully verified.
+
+Next smallest slice:
+- Add explicit runtime integration that gathers task telemetry at safe boundaries, calls the estimator, and stores the result with provenance. Keep permissions separate and do not let state values authorize actions.
+
 ## Session handoff
 
 When resuming, state which repository files and recent commits were inspected, what tests/CI were actually verified, and what the next smallest safe implementation slice is. Update this file as part of meaningful project-state changes.
