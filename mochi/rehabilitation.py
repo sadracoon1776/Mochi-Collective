@@ -115,7 +115,7 @@ class RehabilitationManager:
             "case_id": f"rehab-{uuid4().hex[:12]}", "agent_id": agent_id.strip(),
             "source": source.strip(), "state": "discovered", "created_at": now(),
             "identity_snapshot": snapshot, "identity_snapshot_hash": digest(canonical(snapshot)),
-            "observations": [], "risk_signals": [], "repairs": [], "validation": None,
+            "observations": [], "risk_signals": [], "repairs": [], "artifacts": [], "validation": None,
             "history": [{"state": "discovered", "at": now(), "evidence": "case opened"}],
         }
         data["cases"].append(case)
@@ -201,20 +201,49 @@ class RehabilitationManager:
         self._save(data)
         return json.loads(json.dumps(repair))
 
-    def record_validation(self, case_id: str, *, isolated_workspace_attested: bool, tests_passed: bool, evidence: str, operator_authorized: bool) -> dict[str, Any]:
+    def record_artifact(self, case_id: str, artifact_type: str, payload: dict[str, Any], *, operator_authorized: bool) -> dict[str, Any]:
+        if not operator_authorized:
+            raise PermissionError("Operator authorization is required to attach case evidence.")
+        if not isinstance(artifact_type, str) or not artifact_type.strip() or not isinstance(payload, dict):
+            raise ValueError("Artifact type and structured payload are required.")
+        serialized = canonical(payload)
+        if len(serialized) > 200000:
+            raise ValueError("Case artifact exceeds the 200 KB limit.")
+        data = self._load()
+        case = self._case(data, case_id)
+        artifact = {
+            "artifact_id": f"art-{uuid4().hex[:12]}", "artifact_type": artifact_type.strip(),
+            "payload": json.loads(serialized), "payload_sha256": digest(serialized),
+            "recorded_at": now(), "trust": "recorded_evidence_not_self_authenticating",
+        }
+        case.setdefault("artifacts", []).append(artifact)
+        self._event(data, case_id, "artifact_recorded", {
+            "artifact_id": artifact["artifact_id"], "artifact_type": artifact["artifact_type"],
+            "payload_sha256": artifact["payload_sha256"],
+        })
+        self._save(data)
+        return json.loads(json.dumps(artifact))
+
+    def record_validation(self, case_id: str, *, isolated_workspace_attested: bool, tests_passed: bool, evidence: str, evidence_sha256: str, candidate_sha256: str, workspace_id: str, operator_authorized: bool) -> dict[str, Any]:
         if not operator_authorized:
             raise PermissionError("Operator authorization is required to record validation.")
         if not isolated_workspace_attested:
             raise PermissionError("Validation requires an operator-attested isolated workspace.")
         if not isinstance(evidence, str) or not evidence.strip():
             raise ValueError("Validation evidence is required.")
+        if not re.fullmatch(r"[a-fA-F0-9]{64}", evidence_sha256) or not re.fullmatch(r"[a-fA-F0-9]{64}", candidate_sha256):
+            raise ValueError("Validation evidence and candidate SHA-256 hashes are required.")
+        if not re.fullmatch(r"lab-[a-f0-9]{12}", workspace_id):
+            raise ValueError("A valid rehabilitation workspace ID is required.")
         data = self._load()
         case = self._case(data, case_id)
         if case["state"] != "validation":
             raise ValueError("Case must be in validation state.")
         result = {
             "passed": bool(tests_passed), "isolated_workspace_attested": True,
-            "evidence": evidence.strip(), "recorded_at": now(), "trust": "operator_attested",
+            "evidence": evidence.strip(), "evidence_sha256": evidence_sha256.lower(),
+            "candidate_sha256": candidate_sha256.lower(), "workspace_id": workspace_id,
+            "recorded_at": now(), "trust": "operator_attested",
         }
         case["validation"] = result
         for repair in case["repairs"]:
@@ -245,7 +274,7 @@ def self_test() -> None:
         repair = manager.propose_repair(cid, "Remove the unsafe behavior while preserving identity.", original_sha256="a" * 64)
         assert repair["status"] == "proposed"
         manager.transition(cid, "validation", operator_authorized=True, evidence="Candidate reviewed; isolated test run is ready.")
-        manager.record_validation(cid, isolated_workspace_attested=True, tests_passed=True, evidence="Synthetic regression suite passed.", operator_authorized=True)
+        manager.record_validation(cid, isolated_workspace_attested=True, tests_passed=True, evidence="Synthetic regression suite passed.", evidence_sha256=digest("synthetic-evidence"), candidate_sha256="b" * 64, workspace_id="lab-aaaaaaaaaaaa", operator_authorized=True)
         manager.transition(cid, "reintegrated", operator_authorized=True, evidence="Operator approved reintegration after passing validation.")
         assert manager.list_cases()[0]["state"] == "reintegrated"
         assert manager.verify_audit()["valid"]
