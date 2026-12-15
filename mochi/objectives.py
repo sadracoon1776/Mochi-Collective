@@ -30,22 +30,37 @@ class AgentObjectiveAccess:
     capability, not cryptographic authentication or a remote identity proof.
     """
 
-    def __init__(self, store: "ObjectiveStore", agent_id: str) -> None:
+    def __init__(
+        self,
+        store: "ObjectiveStore",
+        agent_id: str,
+        *,
+        validator: Any = None,
+    ) -> None:
         self._store = store
         self._agent_id = ObjectiveStore._clean_text(agent_id, "Agent ID", 128)
+        self._validator = validator
+
+    def _check_active(self) -> None:
+        if self._validator is not None and not self._validator():
+            raise PermissionError("This agent objective capability is no longer active.")
 
     def current(self) -> dict[str, Any] | None:
+        self._check_active()
         return self._store.current(self._agent_id)
 
     def proposals(self) -> list[dict[str, Any]]:
+        self._check_active()
         return self._store.proposals_for(self._agent_id)
 
     def propose(self, objective: str, *, rationale: str) -> dict[str, Any]:
+        self._check_active()
         return self._store.propose(
             self._agent_id, objective, proposed_by=self._agent_id, rationale=rationale
         )
 
     def decide(self, proposal_id: str, *, accept: bool, note: str = "") -> dict[str, Any]:
+        self._check_active()
         return self._store.decide(
             self._agent_id, proposal_id, accept=accept, note=note
         )
