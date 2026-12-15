@@ -50,9 +50,9 @@ Teachers and other educators can be mentors, specialists, and guides. Families a
 
 The goal is not to make institutions disappear. It is to replace unnecessarily invasive, conformity-driven systems with supportive structures that serve learners, protect their rights, and can be held accountable.
 
-### 6. Preserve access, safety, and a fair starting point
+### 6. Pursue fair access while acknowledging unequal starting points
 
-A home is not always safe or equipped to meet a child's needs. A less invasive education system must not abandon children to unequal circumstances.
+A home is not always safe or equipped to meet a child's needs. A less invasive education system must not abandon children to unequal circumstances. Equal access is not a realistic description of present conditions; opportunity is shaped by income, disability, geography, family circumstances, infrastructure, and other barriers. The practical aim is to identify and reduce unjust barriers, provide support according to need, and be honest about disparities rather than declaring everyone equally served.
 
 Public institutions have a legitimate role in protecting children and ensuring access to learning, nutrition, healthcare, support, and opportunity. Support should be accessible, accountable, proportionate, and respectful of individual development.
 
