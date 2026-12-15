@@ -133,6 +133,8 @@ REPAIR_GUIDANCE = {
     "process_control": "Remove direct process control; replace it with a narrow, allowlisted capability adapter.",
     "process_execution": "Remove shell/process execution where possible; use a fixed internal function map with validated arguments.",
     "shell_execution": "Do not construct shell commands. Replace with a fixed, argument-safe operation or remove the behavior.",
+    "remote_script_execution": "Never pipe remote downloads into a shell. Pin, review, verify and stage dependencies before execution.",
+    "encoded_script_execution": "Remove encoded command execution; store reviewed scripts as versioned source with transparent provenance.",
     "dynamic_code_execution": "Replace eval/exec with a typed parser or explicit dispatch table; never evaluate untrusted strings.",
     "dynamic_code_compilation": "Remove runtime compilation of untrusted text; use reviewed, versioned modules.",
     "dynamic_import": "Replace dynamic imports with a fixed allowlist of modules and capabilities.",
@@ -441,6 +443,23 @@ class RehabilitationWorkspace:
                             "path": record["path"], "line": node.lineno,
                             "signal": RISK_CALLS[name], "detail": f"call {name}()",
                         })
+            continue
+        for record in manifest["files"]:
+            relative = _safe_relative(record["path"])
+            path = folder / "original" / Path(*relative.parts)
+            if path.suffix.lower() not in TEXT_SCAN_EXTENSIONS:
+                continue
+            try:
+                lines = path.read_text(encoding="utf-8").splitlines()
+            except (UnicodeDecodeError, OSError):
+                continue
+            for line_number, line in enumerate(lines, start=1):
+                for pattern, signal in TEXT_RISK_PATTERNS:
+                    if pattern.search(line):
+                        findings.append({
+                            "path": record["path"], "line": line_number,
+                            "signal": signal, "detail": "matched static rule: " + pattern.pattern,
+                        })
         report = {"created_at": _now(), "method": "python_ast_static_only", "findings": findings,
                   "repair_suggestions": _repair_suggestions(findings),
                   "interpretation": "Heuristic leads for human review; not proof of malicious intent."}
@@ -681,6 +700,7 @@ def self_test() -> None:
         before_hash = _hash_file(original)
         report = lab.inspect(wid)
         assert any(item["signal"] == "process_control" for item in report["findings"])
+        assert any(item["signal"] == "remote_script_execution" for item in report["findings"])
         assert any(item["signal"] == "process_control" for item in report["repair_suggestions"])
         repair = lab.replace_file(
             wid, "sample.py", "print('safe candidate')\n",
