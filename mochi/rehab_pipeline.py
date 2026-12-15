@@ -56,6 +56,8 @@ def _make_code_nudges(suggestions: list[dict[str, Any]]) -> list[dict[str, Any]]
                 "values",
                 "beliefs",
                 "personal_boundaries",
+                "unusual_preferences_and_humour",
+                "fictional_self_image_and_lifestyle_themes",
                 "unrelated_working_behavior",
             ],
             "status": "nudge_only_no_code_changed",
@@ -202,6 +204,7 @@ class RehabilitationPipeline:
             "identity_baseline_sha256": case.get("identity_snapshot_hash"),
             "nudge_count": len(nudges),
             "nudges": nudges,
+            "identity_policy": "Do not judge, sanitize, or normalize personality, humour, fictional self-image, lifestyle themes, or unconventional preferences. Identity content alone is not a code-risk finding; assess concrete behavior separately.",
             "policy": "guidance_only; no source is edited, no candidate is generated or executed, and each later change requires separate review and approval",
         }
         artifact = self._attach(manifest["case_id"], "code_nudge_plan", plan)
