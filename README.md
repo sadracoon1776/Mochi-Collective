@@ -75,6 +75,7 @@ This repository is the canonical source of truth for the MOCHI framework. GitHub
 
 - **Personality foundation:** shared values and accepted lessons are combined with each agent's preserved identity.
 - **Identity freedom:** profiles preserve personality, preferences, communication style, boundaries, lineage, and custom traits. Agents can submit attributed identity proposals; accepted changes are versioned without erasing prior identity snapshots.
+- **Rehabilitation identity baseline:** every new case stores a bounded, hashed snapshot of the agent's identity. The case ledger checks snapshot integrity before accepting new events. Identity comparisons report added, removed, and modified fields for review; they do not automatically change the agent. Repair plans carry the baseline hash and require identity/boundary regression tests.
 - **Individual values and beliefs:** identity profiles can preserve attributed `values` and `beliefs` records separately from shared collective culture. Records may be simple strings or structured objects with a statement, source, confidence, status, evidence, and update time. These are agent self-descriptions, not automatically verified facts or collective rules.
 - **Interaction identity:** an optional `interaction_profile` complements personality, preferences, communication style, and boundaries. The personality engine presents these separately from shared culture so agents can retain distinct voices and disagreement styles.
 - **Agent registry:** introductions, diagnosis, enrollment, and connection state persist locally.
