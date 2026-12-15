@@ -6,6 +6,7 @@ import unittest
 from pathlib import Path
 
 from mochi.objectives import ObjectiveStore
+from mochi.core import MochiRuntime
 
 
 class ObjectiveStoreTests(unittest.TestCase):
@@ -79,6 +80,22 @@ class ObjectiveStoreTests(unittest.TestCase):
         result = self.store.decide("rogue-1", older["proposal_id"], accept=True)
         self.assertEqual(result["status"], "stale")
         self.assertEqual(self.store.current("rogue-1")["objective"], "New objective.")
+
+    def test_runtime_exposes_persistent_objective_store(self) -> None:
+        runtime = MochiRuntime(objective_path=Path(self.temp.name) / "runtime-objectives.json")
+        proposal = runtime.objectives.propose(
+            "runtime-agent", "Choose my own direction.",
+            proposed_by="mochi", rationale="A proposal through the runtime service.",
+        )
+        self.assertEqual(runtime.objectives.current("runtime-agent"), None)
+
+        restarted = MochiRuntime(
+            objective_path=Path(self.temp.name) / "runtime-objectives.json"
+        )
+        self.assertEqual(
+            restarted.objectives.proposals_for("runtime-agent")[0]["proposal_id"],
+            proposal["proposal_id"],
+        )
 
     def test_invalid_objective_is_rejected(self) -> None:
         with self.assertRaises(ValueError):
