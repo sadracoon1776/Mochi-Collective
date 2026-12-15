@@ -525,34 +525,47 @@ class AgentMemory:
     capability interface, not cryptographic authentication or network transport.
     """
 
-    def __init__(self, store: MemoryStore, agent_id: str) -> None:
+    def __init__(self, store: MemoryStore, agent_id: str, *, validator: Any = None) -> None:
         if not isinstance(agent_id, str) or not agent_id.strip():
             raise ValueError("Agent ID is required.")
         self._store = store
         self.agent_id = agent_id.strip()
+        self._validator = validator
+
+    def _check_active(self) -> None:
+        if self._validator is not None and not self._validator():
+            raise PermissionError("This agent memory capability is no longer active.")
 
     def remember(self, content: str, *, category: str = "general", source: str = "agent_experience", tags: list[str] | None = None, trust: str = "local") -> dict[str, Any]:
+        self._check_active()
         return self._store.remember(content, category=category, agent_id=self.agent_id, source=source, tags=tags, trust=trust)
 
     def recall(self, *, limit: int = 20, category: str | None = None) -> list[dict[str, Any]]:
+        self._check_active()
         return self._store.recall_agent(self.agent_id, limit=limit, category=category)
 
     def search(self, query: str, *, limit: int = 20) -> list[dict[str, Any]]:
+        self._check_active()
         return self._store.search(query, agent_id=self.agent_id, limit=limit)
 
     def update(self, memory_id: str, *, content: str | None = None, category: str | None = None, tags: list[str] | None = None) -> dict[str, Any]:
+        self._check_active()
         return self._store.update(memory_id, agent_id=self.agent_id, content=content, category=category, tags=tags)
 
     def forget(self, memory_id: str) -> bool:
+        self._check_active()
         return self._store.forget(memory_id, agent_id=self.agent_id)
 
     def categories(self) -> list[str]:
+        self._check_active()
         return self._store.categories(agent_id=self.agent_id)
 
     def inventory(self) -> dict[str, Any]:
+        self._check_active()
         return self._store.inventory(agent_id=self.agent_id)
 
     def export(self) -> list[dict[str, Any]]:
+        self._check_active()
         return self._store.export_archive(agent_id=self.agent_id)
 
 
@@ -1176,6 +1189,23 @@ class MochiRuntime:
         })
         return self.get_agent_record(key)
 
+    def memory_access(self, agent_id: str, *, adapter: AgentAdapter) -> AgentMemory:
+        """Issue persistent memory access only to an agent's registered adapter."""
+        key = agent_id.strip()
+        profile = self._agents.get(key)
+        if profile is None or profile.get("status") != "connected":
+            raise PermissionError("Memory access requires a connected agent.")
+        if self._adapters.get(key) is not adapter:
+            raise PermissionError("Memory access requires the registered adapter instance.")
+        return AgentMemory(
+            self.memory,
+            key,
+            validator=lambda: (
+                self._agents.get(key, {}).get("status") == "connected"
+                and self._adapters.get(key) is adapter
+            ),
+        )
+
     def objective_access(self, agent_id: str, *, adapter: AgentAdapter):
         """Issue an owner-scoped objective capability to the registered adapter.
 
@@ -1238,7 +1268,7 @@ class MochiRuntime:
             identity=profile["identity"],
             accepted_lessons=accepted,
             task_context=(
-                "Respond to the bounded text task. You may use only the objective tools explicitly supplied to you."
+                "Respond to the bounded text task. You may use only the objective and memory tools explicitly supplied to you."
                 if callable(getattr(adapter, "generate_with_tools", None))
                 else "Respond to the bounded text task. Do not assume tool access."
             ),
@@ -1249,10 +1279,12 @@ class MochiRuntime:
             tool_method = getattr(adapter, "generate_with_tools", None)
             if callable(tool_method):
                 objective_tools = self.objective_access(key, adapter=adapter)
+                memory_tools = self.memory_access(key, adapter=adapter)
                 response = tool_method(
                     system_prompt=prompt,
                     message=clean_task,
                     objective_tools=objective_tools,
+                    memory_tools=memory_tools,
                 )
             else:
                 response = adapter.generate(system_prompt=prompt, message=clean_task)
