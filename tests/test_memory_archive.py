@@ -5,7 +5,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from mochi.core import MAX_ARCHIVE_BYTES, MAX_ARCHIVE_RECORDS, MAX_MEMORY_CONTENT_CHARS, MemoryStore
+from mochi.core import MAX_ARCHIVE_RECORDS, MAX_MEMORY_CONTENT_CHARS, MemoryStore
 
 
 class MemoryArchiveTests(unittest.TestCase):
