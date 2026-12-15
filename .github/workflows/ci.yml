@@ -10,19 +10,27 @@ permissions:
 
 jobs:
   verify:
+    name: Python ${{ matrix.python-version }}
     runs-on: ubuntu-latest
+    timeout-minutes: 5
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.10", "3.11", "3.12", "3.13"]
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
       - name: Set up Python
         uses: actions/setup-python@v5
         with:
-          python-version: "3.11"
+          python-version: ${{ matrix.python-version }}
       - name: Compile Python sources
         run: python -m py_compile mochi/core.py run.py
       - name: Run integrated self-tests
         run: python run.py self-test
       - name: Verify runtime status command
         run: python run.py status
-      - name: Verify local demo
-        run: python run.py demo
+      - name: Verify repeatable local demo
+        run: |
+          python run.py demo
+          python run.py demo
