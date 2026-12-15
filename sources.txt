@@ -1,0 +1,4 @@
+# MOCHI public-source registry
+# Add one explicitly approved HTTPS URL per line.
+# Blank lines and lines beginning with # are ignored.
+# Maximum 50 sources per run. Only add sources you are authorized to access.
