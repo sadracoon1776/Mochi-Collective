@@ -60,6 +60,29 @@ class VisualPerceptionTests(unittest.TestCase):
         memories = self.runtime.memory_for_agent("visual-agent").recall(category="visual_interpretations")
         self.assertEqual(len(memories), 1)
         self.assertEqual(memories[0]["source"], f"observation:{result['observation_id']}:interpretation")
+        self.assertEqual(memories[0]["trust"], "untrusted")
+
+    def test_failed_vision_analysis_is_recorded_without_losing_original(self):
+        class BrokenVisionAgent:
+            def describe_image(self, *, image: bytes, media_type: str, prompt: str) -> str:
+                raise RuntimeError("provider temporarily unavailable")
+
+        pipeline = VisualPerceptionService(
+            self.gateway, "visual-agent", BrokenVisionAgent(),
+            consent=True, operator_authorized=True,
+        )
+        with self.assertRaisesRegex(RuntimeError, "temporarily unavailable"):
+            pipeline.run(OneFrameSource())
+
+        observation = self.store.list_for_agent("visual-agent")[0]
+        self.assertEqual(self.store.read_media("visual-agent", observation["observation_id"]), b"frame-one")
+        self.assertEqual(observation["interpretation"]["status"], "failed")
+        self.assertEqual(observation["interpretation"]["error_type"], "RuntimeError")
+        self.assertEqual(observation["interpretation"]["trust"], "untrusted")
+        self.assertEqual(
+            self.runtime.memory_for_agent("visual-agent").recall(category="visual_interpretations"),
+            [],
+        )
 
     def test_consent_and_authorization_are_required(self):
         with self.assertRaises(PermissionError):
