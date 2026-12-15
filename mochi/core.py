@@ -1339,7 +1339,7 @@ class MochiRuntime:
             accepted_lessons=accepted,
             task_context=(
                 "Respond to the bounded text task. You may use only the objective, memory, private workspace, task-planning, and action-proposal tools explicitly supplied to you. Action proposals request review; they do not execute actions or grant permissions."
-                if callable(getattr(adapter, "generate_with_workspace", None))
+                if any(callable(getattr(adapter, name, None)) for name in ("generate_with_actions", "generate_with_planning", "generate_with_workspace"))
                 else (
                     "Respond to the bounded text task. You may use only the objective and memory tools explicitly supplied to you."
                     if callable(getattr(adapter, "generate_with_memory", None))
