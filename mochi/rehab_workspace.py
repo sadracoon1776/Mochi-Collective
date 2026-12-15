@@ -182,16 +182,32 @@ class RehabilitationWorkspace:
                 if repair is None or repair["candidate_sha256"] != details["candidate_sha256"]:
                     raise ValueError("Workspace approval event does not match its repair proposal.")
                 repair["status"] = "approved"
+                repair["approval_reason_sha256"] = details.get("approval_reason_sha256")
         actual_repairs = {item["repair_id"]: item for item in data.get("repairs", [])}
         if set(actual_repairs) != set(expected_repairs):
             raise ValueError("Workspace repair manifest differs from its audit history.")
         for repair_id, expected in expected_repairs.items():
             actual = actual_repairs[repair_id]
-            if any(actual.get(key) != value for key, value in expected.items()):
-                raise ValueError("Workspace repair status or hash differs from its audit history.")
+            for key in ("path", "candidate_sha256", "status"):
+                if actual.get(key) != expected.get(key):
+                    raise ValueError("Workspace repair status or hash differs from its audit history.")
+            if expected.get("approval_reason_sha256"):
+                approval = actual.get("approval") or {}
+                reason_hash = hashlib.sha256(str(approval.get("reason", "")).encode()).hexdigest()
+                if reason_hash != expected["approval_reason_sha256"]:
+                    raise ValueError("Workspace approval reason differs from its audit history.")
         for record in records:
             if expected_candidates.get(record["path"]) != record["candidate_sha256"]:
                 raise ValueError("Candidate file manifest differs from its audit history.")
+            relative = _safe_relative(record["path"])
+            original_file = folder / "original" / Path(*relative.parts)
+            candidate_file = folder / "candidate" / Path(*relative.parts)
+            if (not original_file.is_file() or original_file.is_symlink()
+                    or _hash_file(original_file) != record["original_sha256"]):
+                raise ValueError("Preserved original file integrity check failed.")
+            if (not candidate_file.is_file() or candidate_file.is_symlink()
+                    or _hash_file(candidate_file) != record["candidate_sha256"]):
+                raise ValueError("Candidate file integrity check failed.")
         return data, folder
 
     def _save(self, data: dict[str, Any], folder: Path) -> None:
