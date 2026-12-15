@@ -66,5 +66,52 @@ class InternalStateStoreTests(unittest.TestCase):
             self.store.read("mochi-a")
 
 
+class InternalStateEstimatorTests(unittest.TestCase):
+    def setUp(self):
+        from mochi.internal_state import InternalStateEstimator
+        self.estimator = InternalStateEstimator()
+        self.telemetry = {
+            "unanswered_questions": 2,
+            "missing_evidence": 1,
+            "conflicting_evidence": 0,
+            "evidence_quality": 0.8,
+            "active_tasks": 2,
+            "pending_subtasks": 3,
+            "context_load": 0.4,
+            "objective_alignment": 0.9,
+            "blocked_dependencies": 0,
+        }
+
+    def test_estimates_are_bounded_and_explainable(self):
+        result = self.estimator.estimate(self.telemetry)
+        self.assertEqual(result["source"], "task_telemetry_v1")
+        self.assertFalse(result["is_subjective_experience_claim"])
+        self.assertEqual(set(result["values"]), set(STATE_DIMENSIONS))
+        for value in result["values"].values():
+            self.assertGreaterEqual(value, 0.0)
+            self.assertLessEqual(value, 1.0)
+        self.assertIn("missing evidence", result["rationale"]["uncertainty"])
+
+    def test_blocked_dependencies_reduce_readiness(self):
+        unblocked = self.estimator.estimate(self.telemetry)["values"]["readiness"]
+        blocked_input = dict(self.telemetry, blocked_dependencies=1)
+        blocked = self.estimator.estimate(blocked_input)["values"]["readiness"]
+        self.assertAlmostEqual(blocked, unblocked * 0.5, places=4)
+
+    def test_missing_or_extra_telemetry_is_rejected(self):
+        with self.assertRaises(ValueError):
+            self.estimator.estimate({"unanswered_questions": 1})
+        with self.assertRaises(ValueError):
+            self.estimator.estimate(dict(self.telemetry, mystery=1))
+
+    def test_invalid_telemetry_is_rejected(self):
+        invalid = dict(self.telemetry, active_tasks=-1)
+        with self.assertRaises(ValueError):
+            self.estimator.estimate(invalid)
+        invalid = dict(self.telemetry, evidence_quality=1.5)
+        with self.assertRaises(ValueError):
+            self.estimator.estimate(invalid)
+
+
 if __name__ == "__main__":
     unittest.main()
