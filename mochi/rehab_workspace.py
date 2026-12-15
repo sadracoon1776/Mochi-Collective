@@ -196,6 +196,23 @@ class RehabilitationWorkspace:
                 reason_hash = hashlib.sha256(str(approval.get("reason", "")).encode()).hexdigest()
                 if reason_hash != expected["approval_reason_sha256"]:
                     raise ValueError("Workspace approval reason differs from its audit history.")
+        validation_event = next((event for event in reversed(data.get("events", []))
+                                 if event["kind"] == "candidate_validation_completed"), None)
+        digest_event = next((event for event in reversed(data.get("events", []))
+                             if event["kind"] == "validation_evidence_digest_recorded"), None)
+        validation = data.get("validation")
+        if validation_event is None and validation is not None:
+            raise ValueError("Workspace validation report has no matching audit event.")
+        if validation_event is not None:
+            details = validation_event["details"]
+            if (validation is None or validation.get("passed") != details.get("passed")
+                    or validation.get("candidate_tree_sha256") != details.get("candidate_tree_sha256")
+                    or validation.get("error") != details.get("error")
+                    or validation.get("approved_repair_ids") != details.get("approved_repair_ids")):
+                raise ValueError("Workspace validation report differs from its audit history.")
+        if digest_event is not None:
+            if validation is None or validation.get("evidence_sha256") != digest_event["details"].get("evidence_sha256"):
+                raise ValueError("Workspace evidence digest differs from its audit history.")
         for record in records:
             if expected_candidates.get(record["path"]) != record["candidate_sha256"]:
                 raise ValueError("Candidate file manifest differs from its audit history.")
