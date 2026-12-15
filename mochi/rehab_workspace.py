@@ -73,6 +73,30 @@ def _hash_file(path: Path) -> str:
     return h.hexdigest()
 
 
+def _tree_digest(records: list[dict[str, Any]], key: str = "candidate_sha256") -> str:
+    payload = [{"path": item["path"], "sha256": item[key]} for item in sorted(records, key=lambda x: x["path"])]
+    return hashlib.sha256(json.dumps(payload, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+
+
+def _event(manifest: dict[str, Any], kind: str, details: dict[str, Any]) -> None:
+    events = manifest.setdefault("events", [])
+    previous = events[-1]["hash"] if events else "0" * 64
+    body = {"sequence": len(events) + 1, "created_at": _now(), "kind": kind,
+            "details": details, "previous_hash": previous}
+    body["hash"] = hashlib.sha256(json.dumps(body, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+    events.append(body)
+
+
+def _verify_events(manifest: dict[str, Any]) -> None:
+    previous = "0" * 64
+    for index, event in enumerate(manifest.get("events", [])):
+        body = {key: value for key, value in event.items() if key != "hash"}
+        expected = hashlib.sha256(json.dumps(body, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+        if event.get("sequence") != index + 1 or event.get("previous_hash") != previous or event.get("hash") != expected:
+            raise ValueError(f"Workspace audit integrity failed at event {index}; writes and tests are blocked.")
+        previous = event["hash"]
+
+
 def _safe_relative(value: str) -> PurePosixPath:
     path = PurePosixPath(value.replace("\\", "/"))
     if path.is_absolute() or not path.parts or any(p in {"", ".", ".."} for p in path.parts):
@@ -130,6 +154,7 @@ class RehabilitationWorkspace:
     def _load(self, workspace_id: str) -> tuple[dict[str, Any], Path]:
         manifest_path = self._manifest_path(workspace_id)
         data = json.loads(manifest_path.read_text(encoding="utf-8"))
+        _verify_events(data)
         return data, manifest_path.parent
 
     def _save(self, data: dict[str, Any], folder: Path) -> None:
@@ -179,8 +204,10 @@ class RehabilitationWorkspace:
                 "created_at": _now(), "source_path": str(source),
                 "source_trust": "untrusted", "execution_policy": "not_run",
                 "files": records, "repairs": [], "inspections": [],
-                "validation": None,
+                "validation": None, "events": [],
             }
+            _event(manifest, "workspace_staged", {"case_id": case_id, "file_count": len(records),
+                                                   "original_tree_sha256": _tree_digest(records, "original_sha256")})
             self._save(manifest, folder)
             return manifest
         except Exception:
@@ -232,6 +259,10 @@ class RehabilitationWorkspace:
         report = {"created_at": _now(), "method": "python_ast_static_only", "findings": findings,
                   "interpretation": "Heuristic leads for human review; not proof of malicious intent."}
         manifest["inspections"].append(report)
+        _event(manifest, "static_inspection_completed", {
+            "finding_count": len(findings),
+            "findings_sha256": hashlib.sha256(json.dumps(findings, sort_keys=True).encode()).hexdigest(),
+        })
         self._save(manifest, folder)
         return report
 
@@ -252,19 +283,52 @@ class RehabilitationWorkspace:
         candidate = folder / "candidate" / Path(*relative.parts)
         if _hash_file(original) != record["original_sha256"]:
             raise ValueError("Preserved original hash mismatch; refusing candidate edit.")
-        before = candidate.read_text(encoding="utf-8")
         candidate.write_text(new_text, encoding="utf-8")
         new_hash = _hash_file(candidate)
+        for previous_repair in manifest["repairs"]:
+            if previous_repair["path"] == relative.as_posix() and previous_repair["status"] in {"proposed", "approved"}:
+                previous_repair["status"] = "superseded"
+        manifest["validation"] = None
         repair = {
             "repair_id": f"edit-{uuid4().hex[:12]}", "path": relative.as_posix(),
             "description": description.strip(), "original_sha256": record["original_sha256"],
             "previous_candidate_sha256": record["candidate_sha256"],
             "candidate_sha256": new_hash, "created_at": _now(), "status": "proposed",
+            "approval": None,
         }
         record["candidate_sha256"] = new_hash
         manifest["repairs"].append(repair)
+        _event(manifest, "repair_candidate_proposed", {
+            "repair_id": repair["repair_id"], "path": repair["path"],
+            "original_sha256": repair["original_sha256"], "candidate_sha256": new_hash,
+        })
         self._save(manifest, folder)
         return repair
+
+    def approve_repair(
+        self, workspace_id: str, repair_id: str, *, operator_authorized: bool, approval_reason: str,
+    ) -> dict[str, Any]:
+        if not operator_authorized:
+            raise PermissionError("Explicit operator authorization is required to approve a repair.")
+        if not approval_reason.strip():
+            raise ValueError("Approval reason is required.")
+        manifest, folder = self._load(workspace_id)
+        repair = next((item for item in manifest["repairs"] if item["repair_id"] == repair_id), None)
+        if repair is None or repair["status"] != "proposed":
+            raise ValueError("Only a current proposed repair can be approved.")
+        record = next(item for item in manifest["files"] if item["path"] == repair["path"])
+        candidate = folder / "candidate" / Path(*_safe_relative(repair["path"]).parts)
+        if _hash_file(candidate) != record["candidate_sha256"] or record["candidate_sha256"] != repair["candidate_sha256"]:
+            raise ValueError("Candidate changed since this repair proposal; approval refused.")
+        approval = {"operator_authorized": True, "reason": approval_reason.strip(),
+                    "approved_at": _now(), "candidate_sha256": repair["candidate_sha256"]}
+        repair["approval"] = approval
+        repair["status"] = "approved"
+        manifest["validation"] = None
+        _event(manifest, "repair_approved", {"repair_id": repair_id,
+                                               "candidate_sha256": repair["candidate_sha256"]})
+        self._save(manifest, folder)
+        return json.loads(json.dumps(repair))
 
     def compare(self, workspace_id: str, relative_path: str) -> str:
         relative = _safe_relative(relative_path)
@@ -286,6 +350,8 @@ class RehabilitationWorkspace:
         if image != "python:3.12.8-slim":
             raise ValueError("Only the configured Python test image is permitted.")
         manifest, folder = self._load(workspace_id)
+        if any(item["status"] == "proposed" for item in manifest["repairs"]):
+            raise PermissionError("Every current repair must receive explicit operator approval before testing.")
         candidate = (folder / "candidate").resolve()
         actual = {rel.as_posix() for _, rel in _scan_tree(candidate)}
         expected = {record["path"] for record in manifest["files"]}
@@ -342,7 +408,9 @@ class RehabilitationWorkspace:
                 cid_file.unlink()
         report = {
             "created_at": _now(), "runner": "docker_disposable_container",
-            "image": image, "network": "disabled", "candidate_mount": "read_only",
+            "image": image, "network": "disabled",
+            "candidate_tree_sha256": _tree_digest(manifest["files"]),
+            "approved_repair_ids": [item["repair_id"] for item in manifest["repairs"] if item["status"] == "approved"], "candidate_mount": "read_only",
             "container_root": "read_only", "capabilities": "dropped_all",
             "no_new_privileges": True, "pids_limit": 64, "memory_limit": "512m",
             "cpu_limit": 1, "timeout_seconds": timeout_seconds,
@@ -353,6 +421,10 @@ class RehabilitationWorkspace:
         }
         manifest["validation"] = report
         manifest["execution_policy"] = "docker_restricted_test_attempted"
+        _event(manifest, "candidate_validation_completed", {
+            "passed": passed, "candidate_tree_sha256": report["candidate_tree_sha256"],
+            "error": error, "approved_repair_ids": report["approved_repair_ids"],
+        })
         self._save(manifest, folder)
         return report
 
@@ -389,6 +461,14 @@ def self_test() -> None:
         assert repair["status"] == "proposed"
         diff = lab.compare(wid, "sample.py")
         assert "-subprocess.run" in diff and "+print" in diff
+        try:
+            lab.validate_docker(wid, operator_authorized=True)
+        except PermissionError:
+            pass
+        else:
+            raise AssertionError("Unapproved repair was allowed to run.")
+        lab.approve_repair(wid, repair["repair_id"], operator_authorized=True,
+                           approval_reason="Synthetic test approval.")
         assert _hash_file(original) == before_hash
         try:
             lab.replace_file(wid, "../escape.py", "x", description="bad", operator_authorized=True)
@@ -414,6 +494,12 @@ def main() -> int:
     stage.add_argument("--case-id", required=True)
     stage.add_argument("--root", type=Path, default=DEFAULT_ROOT)
     stage.add_argument("--operator-authorized", action="store_true")
+    approve = commands.add_parser("approve", help="Explicitly approve a proposed repair")
+    approve.add_argument("--workspace-id", required=True)
+    approve.add_argument("--repair-id", required=True)
+    approve.add_argument("--reason", required=True)
+    approve.add_argument("--root", type=Path, default=DEFAULT_ROOT)
+    approve.add_argument("--operator-authorized", action="store_true")
     inspect_cmd = commands.add_parser("inspect", help="Statically inspect staged Python files")
     inspect_cmd.add_argument("--workspace-id", required=True)
     inspect_cmd.add_argument("--root", type=Path, default=DEFAULT_ROOT)
@@ -447,6 +533,10 @@ def main() -> int:
             args.workspace_id, args.file, args.text_file.read_text(encoding="utf-8"),
             description=args.description, operator_authorized=args.operator_authorized,
         )
+    elif args.command == "approve":
+        result = lab.approve_repair(args.workspace_id, args.repair_id,
+                                    operator_authorized=args.operator_authorized,
+                                    approval_reason=args.reason)
     elif args.command == "compare":
         print(lab.compare(args.workspace_id, args.file), end="")
         return 0
