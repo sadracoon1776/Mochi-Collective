@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
@@ -20,9 +21,11 @@ class RehabilitationPipeline:
         self,
         manager: RehabilitationManager | None = None,
         workspace: RehabilitationWorkspace | None = None,
+        lessons: LessonLedger | None = None,
     ) -> None:
         self.manager = manager or RehabilitationManager()
         self.workspace = workspace or RehabilitationWorkspace()
+        self.lessons = lessons or LessonLedger()
 
     def _case(self, case_id: str) -> dict[str, Any]:
         for case in self.manager.list_cases():
@@ -58,7 +61,7 @@ class RehabilitationPipeline:
         plan = {
             "plan_id": "plan-" + digest(canonical(tasks))[:12],
             "workspace_id": workspace_id, "case_id": manifest["case_id"],
-            "created_at": __import__("datetime").datetime.now(__import__("datetime").timezone.utc).isoformat(),
+            "created_at": datetime.now(timezone.utc).isoformat(),
             "source_tree_sha256": _tree_digest(manifest["files"], "original_sha256"),
             "finding_count": len(latest.get("findings", [])),
             "tasks": tasks,
@@ -147,7 +150,8 @@ class RehabilitationPipeline:
             "repair_suggestions": report["repair_suggestions"],
             "interpretation": report["interpretation"],
         })
-        return {"report": report, "case_artifact": artifact}
+        plan = self.build_repair_plan(workspace_id, operator_authorized=True)
+        return {"report": report, "case_artifact": artifact, "repair_plan": plan["plan"]}
 
     def propose_repair(
         self, workspace_id: str, relative_path: str, new_text: str, *,
@@ -237,7 +241,15 @@ class RehabilitationPipeline:
                              + "; capabilities=" + str(report.get("capabilities"))),
             operator_authorized=True,
         )
-        return {"report": report, "evidence_sha256": evidence_hash, "case_artifact": artifact}
+        case_state = self._case(case_id)["state"]
+        if not report["passed"]:
+            self.manager.transition(
+                case_id, "rehabilitation", operator_authorized=True,
+                evidence=f"Candidate validation failed ({report.get('error') or 'regression tests failed'}); returned automatically for further repair.",
+            )
+            case_state = "rehabilitation"
+        return {"report": report, "evidence_sha256": evidence_hash,
+                "case_artifact": artifact, "case_state": case_state}
 
     def reintegrate(
         self, workspace_id: str, *, operator_authorized: bool, evidence: str,
@@ -267,6 +279,10 @@ class RehabilitationPipeline:
         if candidate_hash != report.get("candidate_tree_sha256"):
             raise ValueError("Validated candidate hash does not match current candidate.")
         case = self._case(manifest["case_id"])
+        stability = next((item.get("payload", {}) for item in reversed(case.get("artifacts", []))
+                          if item.get("artifact_type") == "stability_assessment"), None)
+        if not stability or not stability.get("stable") or stability.get("candidate_tree_sha256") != candidate_hash:
+            raise PermissionError("Reintegration requires repeated passing stability tests for this exact candidate.")
         validation = case.get("validation") or {}
         if (not validation.get("passed")
                 or validation.get("workspace_id") != workspace_id
@@ -281,7 +297,22 @@ class RehabilitationPipeline:
             "validation_evidence_sha256": validation["evidence_sha256"],
             "operator_rationale": evidence,
         })
-        return {"case": result, "case_artifact": artifact}
+        repair_summaries = [
+            {"description": item.get("description"), "path": item.get("path"),
+             "original_sha256": item.get("original_sha256"),
+             "candidate_sha256": item.get("candidate_sha256")}
+            for item in manifest.get("repairs", []) if item.get("status") in {"approved", "superseded"}
+        ]
+        lesson = self.lessons.record(
+            f"Rehabilitation case {manifest['case_id']} restored and validated: "
+            + "; ".join(item["description"] or "repair" for item in repair_summaries),
+            category="rehabilitation",
+            source=f"rehabilitation:{case['agent_id']}",
+            evidence=f"candidate_sha256={candidate_hash}; stability_rounds={stability['completed_rounds']}; "
+                     f"validation_evidence_sha256={validation['evidence_sha256']}",
+        )
+        return {"case": result, "case_artifact": artifact,
+                "lesson_candidate": lesson, "lesson_status": "pending_review"}
 
 
 def self_test() -> None:
