@@ -26,7 +26,7 @@ jobs:
         with:
           python-version: ${{ matrix.python-version }}
       - name: Compile Python sources
-        run: python -m py_compile mochi/core.py mochi/rehabilitation.py mochi/rehab_workspace.py mochi/rehab_pipeline.py mochi/ingestion.py mochi/visual_perception.py mochi/objectives.py mochi/workspace.py mochi/task_planning.py mochi/action_proposals.py mochi/action_executor.py mochi/internal_state.py run.py
+        run: python -m py_compile mochi/core.py mochi/rehabilitation.py mochi/rehab_workspace.py mochi/rehab_pipeline.py mochi/ingestion.py mochi/visual_perception.py mochi/objectives.py mochi/workspace.py mochi/task_planning.py mochi/action_proposals.py mochi/action_executor.py mochi/internal_state.py mochi/runtime_telemetry.py run.py
       - name: Run regression unit tests
         run: python -m unittest discover -s tests -p 'test_*.py' -v
       - name: Run integrated self-tests
