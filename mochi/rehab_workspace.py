@@ -155,7 +155,44 @@ class RehabilitationWorkspace:
         manifest_path = self._manifest_path(workspace_id)
         data = json.loads(manifest_path.read_text(encoding="utf-8"))
         _verify_events(data)
-        return data, manifest_path.parent
+        folder = manifest_path.parent
+        staged = next((event for event in data.get("events", []) if event["kind"] == "workspace_staged"), None)
+        if staged is None:
+            raise ValueError("Workspace has no verifiable staging event.")
+        records = data.get("files", [])
+        if len(records) != staged["details"].get("file_count"):
+            raise ValueError("Workspace file manifest differs from its staging record.")
+        if _tree_digest(records, "original_sha256") != staged["details"].get("original_tree_sha256"):
+            raise ValueError("Preserved-original manifest hash mismatch; workspace is blocked.")
+        expected_candidates = {item["path"]: item["original_sha256"] for item in records}
+        expected_repairs: dict[str, dict[str, Any]] = {}
+        for event in data.get("events", []):
+            details = event["details"]
+            if event["kind"] == "repair_candidate_proposed":
+                for prior in expected_repairs.values():
+                    if prior["path"] == details["path"] and prior["status"] in {"proposed", "approved"}:
+                        prior["status"] = "superseded"
+                expected_candidates[details["path"]] = details["candidate_sha256"]
+                expected_repairs[details["repair_id"]] = {
+                    "path": details["path"], "candidate_sha256": details["candidate_sha256"],
+                    "status": "proposed",
+                }
+            elif event["kind"] == "repair_approved":
+                repair = expected_repairs.get(details["repair_id"])
+                if repair is None or repair["candidate_sha256"] != details["candidate_sha256"]:
+                    raise ValueError("Workspace approval event does not match its repair proposal.")
+                repair["status"] = "approved"
+        actual_repairs = {item["repair_id"]: item for item in data.get("repairs", [])}
+        if set(actual_repairs) != set(expected_repairs):
+            raise ValueError("Workspace repair manifest differs from its audit history.")
+        for repair_id, expected in expected_repairs.items():
+            actual = actual_repairs[repair_id]
+            if any(actual.get(key) != value for key, value in expected.items()):
+                raise ValueError("Workspace repair status or hash differs from its audit history.")
+        for record in records:
+            if expected_candidates.get(record["path"]) != record["candidate_sha256"]:
+                raise ValueError("Candidate file manifest differs from its audit history.")
+        return data, folder
 
     def _save(self, data: dict[str, Any], folder: Path) -> None:
         path = folder / "workspace.json"
@@ -326,7 +363,8 @@ class RehabilitationWorkspace:
         repair["status"] = "approved"
         manifest["validation"] = None
         _event(manifest, "repair_approved", {"repair_id": repair_id,
-                                               "candidate_sha256": repair["candidate_sha256"]})
+                                               "candidate_sha256": repair["candidate_sha256"],
+                                               "approval_reason_sha256": hashlib.sha256(approval_reason.strip().encode()).hexdigest()})
         self._save(manifest, folder)
         return json.loads(json.dumps(repair))
 
@@ -368,7 +406,7 @@ class RehabilitationWorkspace:
         if cid_file.exists():
             cid_file.unlink()
         command = [
-            "docker", "run", "--rm", "--cidfile", str(cid_file),
+            "docker", "run", "--pull=never", "--rm", "--cidfile", str(cid_file),
             "--network", "none", "--read-only",
             "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
             "--ipc", "private", "--pids-limit", "64", "--memory", "512m",
@@ -430,10 +468,10 @@ class RehabilitationWorkspace:
         if not post_test_matches:
             passed = False
             error = "candidate_changed_during_test"
-            output = (output + "\\nCandidate integrity changed during test; result invalidated.")[:MAX_OUTPUT]
+            output = (output + "\nCandidate integrity changed during test; result invalidated.")[:MAX_OUTPUT]
         report = {
             "created_at": _now(), "runner": "docker_disposable_container",
-            "image": image, "network": "disabled",
+            "image": image, "image_pull_policy": "never", "network": "disabled",
             "candidate_tree_sha256": _tree_digest(manifest["files"]),
             "approved_repair_ids": [item["repair_id"] for item in manifest["repairs"] if item["status"] == "approved"], "candidate_mount": "read_only",
             "container_root": "read_only", "capabilities": "dropped_all",
