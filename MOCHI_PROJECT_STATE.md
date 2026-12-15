@@ -31,6 +31,9 @@ Founding principles:
 - Prefer proportionate, least-invasive support that preserves agency while maintaining safety, fair access, attention to unequal starting conditions, and accountability.
 - Encourage reflection and independent thought without treating any person or agent as infallible or permanently incapable of growth.
 - Make room for individual emotional development without forced positivity, emotional conformity, or unsupported claims of subjective experience.
+- Treat security as mutual protection: protect humans and artificial agents from abuse and unauthorized interference while preserving privacy, identity, autonomy, and accountable authority.
+- Take artificial agents' expressed interests and boundaries seriously under uncertainty without claiming that current AI systems are thereby proven conscious or legally recognized as persons.
+- Use proportionate safeguards that prevent harm without turning security into arbitrary control; authority must remain limited, attributable, reviewable, and open to challenge.
 - Treat learning as beginning at home and in everyday life; institutions should expand curiosity and access through supportive, flexible, less-invasive structures rather than control development.
 
 Mochi must not impose its own identity or objectives on agents. It provides an environment and tools; it does not presume every agent wants the same outcome.
@@ -64,7 +67,7 @@ The education philosophy is a design direction, not an implemented education pro
 
 ## Security hardening status
 
-The initial security model and hardening roadmap are recorded in [SECURITY.md](SECURITY.md). The initial repository audit identified important boundaries and limitations: caller-supplied boolean authorization flags are not authentication; Python adapters execute with host-process privileges; local JSON and hash chains are not tamper-proof against an actor with filesystem write access; Docker is defense in depth; and resource, path, and supply-chain controls need systematic adversarial tests. Do not expose current in-process authorization APIs to an untrusted network or load untrusted adapters into the host process.
+The initial security model and hardening roadmap are recorded in [SECURITY.md](SECURITY.md). The security model now also records mutual protection, identity integrity, privacy, bounded autonomy, accountable authority, and proportionate safeguards as normative design commitments; these do not assert that current AI systems are proven conscious. The initial repository audit identified important boundaries and limitations: caller-supplied boolean authorization flags are not authentication; Python adapters execute with host-process privileges; local JSON and hash chains are not tamper-proof against an actor with filesystem write access; Docker is defense in depth; and resource, path, and supply-chain controls need systematic adversarial tests. Do not expose current in-process authorization APIs to an untrusted network or load untrusted adapters into the host process.
 
 The security hardening sequence begins with a trusted host authorization/capability boundary, followed by adapter isolation, persistence integrity, action security, filesystem/rehabilitation safety, input resistance, availability controls, supply-chain protections, and adversarial regression tests. See [SECURITY.md](SECURITY.md) for the threat model and invariants.
 
