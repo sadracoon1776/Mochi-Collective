@@ -395,16 +395,25 @@ class RehabilitationWorkspace:
             stdout = exc.stdout.decode("utf-8", "replace") if isinstance(exc.stdout, bytes) else (exc.stdout or "")
             stderr = exc.stderr.decode("utf-8", "replace") if isinstance(exc.stderr, bytes) else (exc.stderr or "")
             output = (stdout + "\n" + stderr)[:MAX_OUTPUT]
-            if cid_file.exists():
-                container_id = cid_file.read_text(encoding="utf-8").strip()
-                if container_id:
-                    try:
-                        subprocess.run(["docker", "kill", container_id], capture_output=True, timeout=10, check=False)
-                        subprocess.run(["docker", "rm", "-f", container_id], capture_output=True, timeout=10, check=False)
-                    except (OSError, subprocess.TimeoutExpired):
-                        error = "timeout_container_cleanup_unconfirmed"
+            container_id = ""
+            for _ in range(5):
+                if cid_file.exists():
+                    container_id = cid_file.read_text(encoding="utf-8").strip()
+                    if container_id:
+                        break
+                time.sleep(0.2)
+            if container_id:
+                try:
+                    subprocess.run(["docker", "kill", container_id], capture_output=True, timeout=10, check=False)
+                    subprocess.run(["docker", "rm", "-f", container_id], capture_output=True, timeout=10, check=False)
+                except (OSError, subprocess.TimeoutExpired):
+                    error = "timeout_container_cleanup_unconfirmed"
+            else:
+                error = "timeout_container_id_unavailable_cleanup_unconfirmed"
         except FileNotFoundError:
             passed, returncode, error, output = False, None, "docker_not_installed", ""
+        except OSError as exc:
+            passed, returncode, error, output = False, None, "docker_execution_error", type(exc).__name__
         finally:
             if cid_file.exists():
                 cid_file.unlink()
