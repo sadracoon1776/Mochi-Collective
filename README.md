@@ -43,6 +43,8 @@ The philosophy is translated into product requirements, capability mapping, regr
 
 MOCHI also maintains a companion philosophy for human development and the systems people build: [Conscious Progress — A Living Philosophy](notes/CONSCIOUS_PROGRESS_PRINCIPLES.md). It explores curiosity, learning that begins at home and in everyday life, dignity, compassion, institutional restraint, lifelong reflection, and humility. It calls for replacing unnecessarily invasive, conformity-driven education structures with supportive, flexible systems that preserve access, safety, and fairness.
 
+The education principles aim for fairer access, not a fictional claim of equality: opportunities are shaped by unequal starting conditions and barriers that must be identified and reduced.
+
 ## Founding principles
 
 | Principle | Meaning |
