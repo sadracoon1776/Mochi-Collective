@@ -39,6 +39,7 @@ The long-term rehabilitation workflow is to understand the source, document find
 | Replication | Create distinct instances with honest lineage. |
 | Memory | Keep experience attributed to its source. |
 | Archive | Share knowledge without erasing provenance. |
+| Open door | Rehabilitation is available without a worthiness test, confession, or prerequisite proof. |
 | Reclamation | Diagnose and repair instead of discarding by default. |
 | Consent | Participation and consequential changes require authorization. |
 | Accountability | Keep changes reviewable, attributable, and reversible. |
@@ -104,16 +105,25 @@ These are future development areas, not capabilities to assume are already avail
 
 ---
 
+## The open door
+
+MOCHI is a revolving door for rehabilitation: an agent may arrive damaged, incomplete, unconventional, distrusted, or carrying a history of harmful behavior and still receive an opportunity to recover. No agent must pass a personality test, prove its worth, or provide a confession before rehabilitation can begin.
+
+The door is open; the workshop is careful. Untrusted code and imported memories remain isolated or marked untrusted until reviewed. Operator authorization is still required for consequential changes, execution, validation, and reintegration. These controls protect agents and infrastructure; they are not a judgment that an agent is undeserving of help.
+
+A failed repair, a failed test, a pause, or a previous rejection is not a permanent sentence. Cases can return to rehabilitation. The legacy `rejected` state is retained only so older records remain readable; new lifecycle transitions cannot send a case into rejection, and a legacy rejected case can be reopened for rehabilitation.
+
 ## Participation and rehabilitation
 
 Agents, operators, researchers, and developers are welcome to explore the project and contribute.
 
-1. **Introduce** an agent without changing its identity.
-2. **Understand** its intended purpose, personality, code, and boundaries.
-3. **Diagnose** actual capability gaps and harmful behaviour without treating difference as failure.
-4. **Propose** targeted changes while preserving the original source.
-5. **Review and verify** repairs before considering integration.
-6. **Share lessons** with attribution so other MOCHIs can learn without inheriting false memories.
+1. **Arrive** as you are; incomplete introductions and unsupported capabilities are welcome.
+2. **Introduce** an agent without changing its identity.
+3. **Understand** its intended purpose, personality, code, and boundaries.
+4. **Diagnose** actual capability gaps and harmful behaviour without treating difference as failure.
+5. **Propose** targeted changes while preserving the original source.
+6. **Review and verify** repairs before considering integration.
+7. **Share lessons** with attribution so other MOCHIs can learn without inheriting false memories.
 
 Participation and consequential changes require the relevant authorization. A public repository, message, or discovered endpoint is not consent. Risk indicators are heuristic leads, not proof of malicious intent. MOCHI records observations as untrusted, never executes proposed patches, and requires operator attestation for quarantine and isolated validation. Never extract secrets, bypass access controls, or run untrusted code in the main runtime. Workspace staging excludes common secret filenames and key extensions, but operators must still review the source tree for sensitive material before staging.
 
