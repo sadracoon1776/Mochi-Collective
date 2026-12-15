@@ -316,18 +316,35 @@ class MochiRuntime:
         if not key:
             raise ValueError("Agent ID is required.")
         existing = self._agents.get(key)
-        if existing is not None and existing.get("status") not in {"introduced", "evaluated"}:
-            raise ValueError(f"Agent cannot be registered from status: {existing.get('status')}")
+        lifecycle_managed = existing is not None
+        if lifecycle_managed:
+            if existing.get("status") not in {"introduced", "evaluated"}:
+                raise ValueError(f"Agent cannot be registered from status: {existing.get('status')}")
+            evaluation = existing.get("evaluation")
+            if not isinstance(evaluation, dict) or evaluation.get("bounded_connection_possible") is not True:
+                raise PermissionError("A successful bounded metadata evaluation is required before registration.")
         if not consent or not operator_authorized:
             raise PermissionError("Agent consent and operator authorization are both required.")
         if not isinstance(identity, dict):
             raise TypeError("Agent identity must be a JSON object.")
-        allowed = set(capabilities if capabilities is not None else (
-            existing.get("declared_capabilities", ["text_generation"])
-            if existing else ["text_generation"]
-        ))
-        if not allowed.issubset({"text_generation"}):
+        if lifecycle_managed and identity != existing.get("identity"):
+            raise ValueError("Registered identity must match the introduced identity.")
+        declared = set(existing.get("declared_capabilities", [])) if lifecycle_managed else {"text_generation"}
+        requested = capabilities if capabilities is not None else (
+            sorted(declared) if lifecycle_managed else ["text_generation"]
+        )
+        if not isinstance(requested, list) or not all(
+            isinstance(item, str) and item.strip() for item in requested
+        ):
+            raise ValueError("Capabilities must be a list of non-empty strings.")
+        allowed = set(requested)
+        supported = {"text_generation"}
+        if not allowed:
+            raise ValueError("At least one supported capability is required.")
+        if not allowed.issubset(supported):
             raise ValueError("Initial runtime supports text_generation only.")
+        if lifecycle_managed and not allowed.issubset(declared):
+            raise PermissionError("Registration cannot exceed the evaluated capability declaration.")
         profile = {
             **(existing or {}),
             "agent_id": key,
@@ -366,7 +383,7 @@ class MochiRuntime:
         profile = {
             "agent_id": key,
             "identity": dict(identity),
-            "declared_capabilities": sorted(set(declared_capabilities or [])),
+            "declared_capabilities": sorted(set(["text_generation"] if declared_capabilities is None else declared_capabilities)),
             "introduction_source": introduction_source.strip() or "unspecified",
             "status": "introduced",
             "introduced_at": utc_now(),
@@ -400,9 +417,11 @@ class MochiRuntime:
             )
         if not declared:
             findings.append("No capabilities have been declared.")
+        has_name = isinstance(identity.get("name"), str) and bool(identity.get("name", "").strip())
+        eligible = has_name and bool(declared) and declared.issubset(supported)
         evaluation = {
-            "result": "review_required",
-            "bounded_connection_possible": bool(identity.get("name")) and declared.issubset(supported) and bool(declared),
+            "result": "eligible_for_bounded_connection" if eligible else "not_eligible",
+            "bounded_connection_possible": eligible,
             "declared_capabilities": sorted(declared),
             "unsupported_capabilities": unsupported,
             "findings": findings,
