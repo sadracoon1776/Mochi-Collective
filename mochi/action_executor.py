@@ -97,7 +97,21 @@ class ExecutionApprovalStore:
         with self._lock:
             records = self._load()
             if len(records) >= MAX_AUDIT_RECORDS:
-                raise ValueError("Execution approval store has reached its record limit.")
+                # Only known terminal states are safe to prune. Preserve active,
+                # malformed, and unknown-status records for accountability.
+                terminal = {"consumed", "expired", "revoked"}
+                excess = len(records) - MAX_AUDIT_RECORDS + 1
+                kept = []
+                for existing in records:
+                    if excess > 0 and existing.get("status") in terminal:
+                        excess -= 1
+                        continue
+                    kept.append(existing)
+                if excess > 0:
+                    raise ValueError(
+                        "Execution approval store is full of active or unrecognized records."
+                    )
+                records = kept
             records.append(record)
             atomic_json_write(self.path, records)
         return dict(record)
