@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Any
 
 from .rehabilitation import RehabilitationManager, canonical, digest
-from .rehab_workspace import RehabilitationWorkspace, _hash_file, _tree_digest, _safe_relative
+from .rehab_workspace import RehabilitationWorkspace, _hash_file, _tree_digest, _safe_relative, _event
 
 
 class RehabilitationPipeline:
@@ -127,6 +127,10 @@ class RehabilitationPipeline:
         summary["workspace_id"] = workspace_id
         evidence = canonical(summary)
         evidence_hash = digest(evidence)
+        refreshed, refreshed_folder = self.workspace._load(workspace_id)
+        refreshed["validation"]["evidence_sha256"] = evidence_hash
+        _event(refreshed, "validation_evidence_digest_recorded", {"evidence_sha256": evidence_hash})
+        self.workspace._save(refreshed, refreshed_folder)
         artifact = self._attach(case_id, "restricted_test_evidence", {
             **summary, "evidence_sha256": evidence_hash,
         })
