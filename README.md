@@ -139,6 +139,11 @@ python run.py demo
 python -m mochi.rehabilitation self-test
 python -m mochi.rehabilitation list
 python -m mochi.rehab_workspace self-test
+python -m mochi.rehab_workspace stage --source ./agent-source --case-id CASE_ID --operator-authorized
+python -m mochi.rehab_workspace inspect --workspace-id WORKSPACE_ID
+python -m mochi.rehab_workspace edit --workspace-id WORKSPACE_ID --file agent.py --text-file repaired-agent.py --description "Remove unsafe process launch" --operator-authorized
+python -m mochi.rehab_workspace compare --workspace-id WORKSPACE_ID --file agent.py
+python -m mochi.rehab_workspace test --workspace-id WORKSPACE_ID --operator-authorized
 python -m mochi.ingestion self-test
 python -m mochi.ingestion scan https://example.org
 python -m mochi.ingestion batch sources.txt
