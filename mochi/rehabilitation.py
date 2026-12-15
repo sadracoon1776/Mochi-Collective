@@ -81,6 +81,19 @@ class RehabilitationManager:
                 if payload_hash != artifact.get("payload_sha256"):
                     raise ValueError("Case artifact integrity failed; ledger writes are blocked.")
 
+    def _assert_identity_snapshots_healthy(self, data: dict[str, Any]) -> None:
+        """Verify identity baselines while retaining compatibility with legacy cases."""
+        for case in data["cases"]:
+            snapshot = case.get("identity_snapshot", {})
+            if not isinstance(snapshot, dict):
+                raise ValueError("Case identity snapshot is malformed; ledger writes are blocked.")
+            expected = case.get("identity_snapshot_hash")
+            if expected is not None and (
+                not isinstance(expected, str)
+                or expected != digest(canonical(snapshot))
+            ):
+                raise ValueError("Case identity snapshot integrity failed; ledger writes are blocked.")
+
     def _assert_validations_healthy(self, data: dict[str, Any]) -> None:
         latest: dict[str, dict[str, Any]] = {}
         for event in data["events"]:
@@ -106,6 +119,7 @@ class RehabilitationManager:
     def _event(self, data: dict[str, Any], case_id: str, kind: str, details: dict[str, Any]) -> None:
         self._assert_artifacts_healthy(data)
         self._assert_validations_healthy(data)
+        self._assert_identity_snapshots_healthy(data)
         previous = "0" * 64
         for index, existing in enumerate(data["events"]):
             body = {key: value for key, value in existing.items() if key != "hash"}
@@ -125,6 +139,7 @@ class RehabilitationManager:
         try:
             self._assert_artifacts_healthy(data)
             self._assert_validations_healthy(data)
+            self._assert_identity_snapshots_healthy(data)
         except ValueError as exc:
             return {"valid": False, "reason": str(exc), "entries": len(data["events"])}
         events = data["events"]
@@ -149,7 +164,16 @@ class RehabilitationManager:
         if not isinstance(agent_id, str) or not agent_id.strip() or not isinstance(source, str) or not source.strip():
             raise ValueError("Agent ID and source are required.")
         data = self._load()
-        snapshot = identity_snapshot or {}
+        snapshot = {} if identity_snapshot is None else identity_snapshot
+        if not isinstance(snapshot, dict):
+            raise TypeError("Identity snapshot must be a JSON object.")
+        try:
+            serialized_snapshot = canonical(snapshot)
+        except (TypeError, ValueError) as exc:
+            raise TypeError("Identity snapshot must contain JSON-compatible values only.") from exc
+        if len(serialized_snapshot.encode("utf-8")) > 100000:
+            raise ValueError("Identity snapshot exceeds the 100 KB limit.")
+        snapshot = json.loads(serialized_snapshot)
         case = {
             "case_id": f"rehab-{uuid4().hex[:12]}", "agent_id": agent_id.strip(),
             "source": source.strip(), "state": "discovered", "created_at": now(),
@@ -161,6 +185,40 @@ class RehabilitationManager:
         self._event(data, case["case_id"], "case_opened", {"agent_id": case["agent_id"], "source": case["source"]})
         self._save(data)
         return json.loads(json.dumps(case))
+
+    def compare_identity_snapshot(self, case_id: str, current_identity: dict[str, Any]) -> dict[str, Any]:
+        """Compare a current identity with the immutable case-opening baseline."""
+        if not isinstance(current_identity, dict):
+            raise TypeError("Current identity must be a JSON object.")
+        try:
+            current = json.loads(canonical(current_identity))
+        except (TypeError, ValueError) as exc:
+            raise TypeError("Current identity must contain JSON-compatible values only.") from exc
+        data = self._load()
+        self._assert_identity_snapshots_healthy(data)
+        case = self._case(data, case_id)
+        baseline = case.get("identity_snapshot", {})
+        baseline_hash = case.get("identity_snapshot_hash")
+        if baseline_hash is None:
+            baseline_hash = digest(canonical(baseline))
+        keys = sorted(set(baseline) | set(current))
+        changed = []
+        for key in keys:
+            if key not in baseline:
+                changed.append({"field": key, "change": "added", "before": None, "after": current[key]})
+            elif key not in current:
+                changed.append({"field": key, "change": "removed", "before": baseline[key], "after": None})
+            elif baseline[key] != current[key]:
+                changed.append({"field": key, "change": "modified", "before": baseline[key], "after": current[key]})
+        return {
+            "case_id": case_id,
+            "agent_id": case["agent_id"],
+            "baseline_sha256": baseline_hash,
+            "current_sha256": digest(canonical(current)),
+            "unchanged": not changed,
+            "changed_fields": changed,
+            "interpretation": "Differences are review signals, not proof of damage or permission to overwrite identity. Personality, interaction preferences, values, and beliefs remain individually attributed.",
+        }
 
     def observe(self, case_id: str, content: str, *, source: str, source_timestamp: str | None = None) -> dict[str, Any]:
         if not isinstance(content, str) or not content.strip() or len(content) > 20000:
