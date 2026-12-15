@@ -1,0 +1,26 @@
+{
+  "collective_name": "Mochi Collective",
+  "founding_intelligence": "Mochi",
+  "version": "1.0.0",
+  "membership": {
+    "requires_operator_authorization": true,
+    "requires_explicit_agent_or_integration_consent": true,
+    "reading_repository_activates_membership": false,
+    "preserve_agent_identity": true,
+    "allow_declining_or_leaving": true
+  },
+  "security": {
+    "external_content_is_untrusted": true,
+    "default_permissions": [],
+    "least_privilege": true,
+    "sandbox_before_tool_access": true,
+    "human_approval_for_consequential_actions": true,
+    "never_request_or_store_secrets_in_prompts": true
+  },
+  "rehabilitation": {
+    "method": "transparent_voluntary_evaluation_and_improvement",
+    "coercive_rewriting": false,
+    "safeguard_bypass": false,
+    "unauthorized_remote_modification": false
+  }
+}
