@@ -356,6 +356,29 @@ class MochiRuntime:
             previous = record["entry_hash"]
         return {"valid": True, "entries": len(records), "head_hash": previous}
 
+    def _assert_audit_healthy(self) -> None:
+        records = read_json(self.audit_path, [])
+        if not isinstance(records, list):
+            raise ValueError("Runtime audit log must be a JSON list.")
+        if any(isinstance(item, dict) and "entry_hash" in item for item in records):
+            result = self.verify_audit_log()
+            if not result["valid"]:
+                raise ValueError(
+                    f"Audit log integrity check failed at entry {result['failed_index']}."
+                )
+
+    @staticmethod
+    def _validated_identity(identity: dict[str, Any]) -> dict[str, Any]:
+        if not isinstance(identity, dict):
+            raise TypeError("Agent identity must be a JSON object.")
+        try:
+            clone = json.loads(json.dumps(identity, ensure_ascii=False))
+        except (TypeError, ValueError) as exc:
+            raise TypeError("Agent identity must contain JSON-compatible values only.") from exc
+        if not isinstance(clone.get("name"), str) or not clone["name"].strip():
+            raise ValueError("Agent identity must include a non-empty string name.")
+        return clone
+
     def register_agent(
         self,
         *,
@@ -380,8 +403,9 @@ class MochiRuntime:
             raise PermissionError("A successful bounded metadata evaluation is required before registration.")
         if not consent or not operator_authorized:
             raise PermissionError("Agent consent and operator authorization are both required.")
-        if not isinstance(identity, dict):
-            raise TypeError("Agent identity must be a JSON object.")
+        identity = self._validated_identity(identity)
+        if not callable(getattr(adapter, "generate", None)):
+            raise TypeError("Adapter must provide a callable generate method.")
         if lifecycle_managed and identity != existing.get("identity"):
             raise ValueError("Registered identity must match the introduced identity.")
         declared = set(existing.get("declared_capabilities", []))
@@ -408,11 +432,12 @@ class MochiRuntime:
             "consent_recorded": True,
             "operator_authorized": True,
         }
+        self._assert_audit_healthy()
         self._agents[key] = profile
         self._save_registry()
         self._adapters[key] = adapter
         self._audit("agent_registered", {"agent_id": key, "capabilities": sorted(allowed)})
-        return dict(profile)
+        return json.loads(json.dumps(profile))
 
     def introduce_agent(
         self,
@@ -428,8 +453,9 @@ class MochiRuntime:
             raise ValueError("Agent ID is required.")
         if key in self._agents:
             raise ValueError(f"Agent already exists: {key}")
-        if not isinstance(identity, dict):
-            raise TypeError("Agent identity must be a JSON object.")
+        identity = self._validated_identity(identity)
+        if not isinstance(introduction_source, str):
+            raise TypeError("Introduction source must be a string.")
         if declared_capabilities is not None and (
             not isinstance(declared_capabilities, list)
             or not all(isinstance(item, str) and item.strip() for item in declared_capabilities)
@@ -446,10 +472,11 @@ class MochiRuntime:
             "operator_authorized": False,
             "evaluation": None,
         }
+        self._assert_audit_healthy()
         self._agents[key] = profile
         self._save_registry()
         self._audit("agent_introduced", {"agent_id": key})
-        return dict(profile)
+        return json.loads(json.dumps(profile))
 
     def evaluate_agent(self, agent_id: str) -> dict[str, Any]:
         """Assess declared metadata only; this does not execute or contact an agent."""
@@ -484,6 +511,7 @@ class MochiRuntime:
             "evaluated_at": utc_now(),
             "scope": "metadata_only_no_agent_execution",
         }
+        self._assert_audit_healthy()
         profile["evaluation"] = evaluation
         profile["status"] = "evaluated"
         self._save_registry()
@@ -516,6 +544,7 @@ class MochiRuntime:
         if profile is None or adapter is None or profile.get("status") != "connected":
             raise KeyError(f"No connected agent registered as {key!r}.")
 
+        self._assert_audit_healthy()
         prompt = self.personality.build_prompt(
             identity=profile["identity"],
             accepted_lessons=self.lessons.list(status="accepted"),
@@ -580,6 +609,7 @@ class MochiRuntime:
         key = agent_id.strip()
         if key not in self._agents:
             return False
+        self._assert_audit_healthy()
         self._agents[key]["status"] = "disconnected"
         self._adapters.pop(key, None)
         self._save_registry()
