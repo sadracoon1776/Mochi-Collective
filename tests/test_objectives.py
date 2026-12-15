@@ -215,7 +215,7 @@ class ObjectiveStoreTests(unittest.TestCase):
             def generate(self, *, system_prompt: str, message: str) -> str:
                 raise AssertionError("Tool-aware adapter should use generate_with_tools.")
 
-            def generate_with_tools(
+            def generate_with_memory(
                 self, *, system_prompt: str, message: str,
                 objective_tools: object, memory_tools: object,
             ) -> str:
