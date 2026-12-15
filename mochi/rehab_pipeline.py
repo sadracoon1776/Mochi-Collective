@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any
 
 from .rehabilitation import RehabilitationManager, canonical, digest
+from .core import LessonLedger
 from .rehab_workspace import RehabilitationWorkspace, _hash_file, _tree_digest, _safe_relative, _event
 
 
@@ -34,6 +35,90 @@ class RehabilitationPipeline:
             case_id, kind, payload, operator_authorized=True
         )
 
+    def build_repair_plan(self, workspace_id: str, *, operator_authorized: bool) -> dict[str, Any]:
+        if not operator_authorized:
+            raise PermissionError("Operator authorization is required to build a repair plan.")
+        manifest, _ = self.workspace._load(workspace_id)
+        if not manifest.get("inspections"):
+            raise ValueError("Run static inspection before building a repair plan.")
+        latest = manifest["inspections"][-1]
+        tasks = []
+        for index, finding in enumerate(latest.get("findings", []), start=1):
+            suggestion = next((item for item in latest.get("repair_suggestions", [])
+                               if item.get("path") == finding.get("path")
+                               and item.get("signal") == finding.get("signal")), {})
+            tasks.append({
+                "task_id": f"plan-{index:03d}", "path": finding.get("path"),
+                "line": finding.get("line"), "signal": finding.get("signal"),
+                "finding": finding.get("detail", ""),
+                "recommended_action": suggestion.get("suggested_action", "Review intended behavior manually."),
+                "required_tests": ["regression_test_for_original_behavior", "negative_test_for_flagged_behavior", "identity_and_boundary_regression"],
+                "status": "planning_only_no_code_generated",
+            })
+        plan = {
+            "plan_id": "plan-" + digest(canonical(tasks))[:12],
+            "workspace_id": workspace_id, "case_id": manifest["case_id"],
+            "created_at": __import__("datetime").datetime.now(__import__("datetime").timezone.utc).isoformat(),
+            "source_tree_sha256": _tree_digest(manifest["files"], "original_sha256"),
+            "finding_count": len(latest.get("findings", [])),
+            "tasks": tasks,
+            "policy": "candidate patches require separate provenance, operator approval, and restricted regression testing",
+        }
+        artifact = self._attach(manifest["case_id"], "repair_plan", plan)
+        return {"plan": plan, "case_artifact": artifact}
+    
+    def compare_capabilities(self, workspace_id: str, *, before: list[str], after: list[str],
+                             verified_after: list[str], operator_authorized: bool) -> dict[str, Any]:
+        if not operator_authorized:
+            raise PermissionError("Operator authorization is required to record capability comparisons.")
+        for label, values in (("before", before), ("after", after), ("verified_after", verified_after)):
+            if not isinstance(values, list) or not all(isinstance(v, str) and v.strip() for v in values):
+                raise ValueError(f"{label} capabilities must be a list of non-empty strings.")
+        old, new, verified = set(before), set(after), set(verified_after)
+        if not verified.issubset(new):
+            raise ValueError("Verified capabilities must also appear in the candidate capability declaration.")
+        manifest, _ = self.workspace._load(workspace_id)
+        comparison = {
+            "workspace_id": workspace_id, "recorded_at": __import__("datetime").datetime.now(__import__("datetime").timezone.utc).isoformat(),
+            "before_declared": sorted(old), "after_declared": sorted(new),
+            "retained_declared": sorted(old & new), "removed_declared": sorted(old - new),
+            "newly_declared": sorted(new - old), "verified_after": sorted(verified),
+            "declared_but_unverified": sorted(new - verified),
+            "restored_and_verified": sorted((new - old) & verified),
+            "interpretation": "Declarations are not proof of capability; verified_after must be backed by named tests and remains operator-supplied evidence.",
+        }
+        artifact = self._attach(manifest["case_id"], "capability_comparison", comparison)
+        return {"comparison": comparison, "case_artifact": artifact}
+    
+    def validate_stability(self, workspace_id: str, *, operator_authorized: bool,
+                           rounds: int = 3, timeout_seconds: int = 120) -> dict[str, Any]:
+        if not operator_authorized:
+            raise PermissionError("Operator authorization is required for stability testing.")
+        if not 2 <= rounds <= 10:
+            raise ValueError("Stability testing requires 2–10 rounds.")
+        results = []
+        for index in range(1, rounds + 1):
+            result = self.validate(workspace_id, operator_authorized=True, timeout_seconds=timeout_seconds)
+            report = result["report"]
+            results.append({"round": index, "passed": bool(report.get("passed")),
+                            "candidate_tree_sha256": report.get("candidate_tree_sha256"),
+                            "evidence_sha256": result["evidence_sha256"],
+                            "duration_seconds": report.get("duration_seconds"),
+                            "error": report.get("error")})
+            if not report.get("passed"):
+                break
+            if index < rounds:
+                self.manager.transition(manifest_case_id := self.workspace._load(workspace_id)[0]["case_id"],
+                                         "rehabilitation", operator_authorized=True,
+                                         evidence=f"Stability round {index} passed; returning to rehabilitation state for the next independent run.")
+        stable = len(results) == rounds and all(item["passed"] for item in results)
+        manifest, _ = self.workspace._load(workspace_id)
+        summary = {"workspace_id": workspace_id, "required_rounds": rounds,
+                   "completed_rounds": len(results), "stable": stable, "runs": results,
+                   "candidate_tree_sha256": results[-1]["candidate_tree_sha256"] if results else None}
+        artifact = self._attach(manifest["case_id"], "stability_assessment", summary)
+        return {"stability": summary, "case_artifact": artifact}
+    
     def stage(self, source: Path, case_id: str, *, operator_authorized: bool) -> dict[str, Any]:
         case = self._case(case_id)
         if case["state"] != "rehabilitation":
