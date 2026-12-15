@@ -234,6 +234,16 @@ class RehabilitationWorkspace:
         if digest_event is not None:
             if validation is None or validation.get("evidence_sha256") != digest_event["details"].get("evidence_sha256"):
                 raise ValueError("Workspace evidence digest differs from its audit history.")
+            summary = {key: value for key, value in validation.items()
+                       if key not in {"output", "evidence_sha256"}}
+            output_hash = hashlib.sha256(validation.get("output", "").encode("utf-8")).hexdigest()
+            summary["output_sha256"] = output_hash
+            summary["workspace_id"] = data["workspace_id"]
+            calculated_evidence_hash = hashlib.sha256(
+                json.dumps(summary, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+            ).hexdigest()
+            if calculated_evidence_hash != validation.get("evidence_sha256"):
+                raise ValueError("Workspace validation report content does not match its evidence digest.")
         for record in records:
             if expected_candidates.get(record["path"]) != record["candidate_sha256"]:
                 raise ValueError("Candidate file manifest differs from its audit history.")
@@ -476,10 +486,11 @@ class RehabilitationWorkspace:
             "docker", "run", "--pull=never", "--rm", "--cidfile", str(cid_file),
             "--network", "none", "--read-only",
             "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
-            "--ipc", "private", "--pids-limit", "64", "--memory", "512m",
+            "--ipc", "private", "--shm-size", "16m", "--pids-limit", "64", "--memory", "512m",
             "--memory-swap", "512m", "--cpus", "1",
-            "--ulimit", "nofile=256:256", "--ulimit", "nproc=64:64",
-            "--user", "65534:65534", "--tmpfs", "/tmp:rw,noexec,nosuid,size=64m",
+            "--ulimit", "nofile=256:256", "--ulimit", "nproc=64:64", "--ulimit", "core=0:0",
+            "--user", "65534:65534", "--env", "PYTHONDONTWRITEBYTECODE=1",
+            "--env", "PYTHONHASHSEED=0", "--tmpfs", "/tmp:rw,noexec,nosuid,size=64m",
             "--mount", f"type=bind,src={candidate},dst=/workspace,readonly",
             "--workdir", "/workspace", image_reference,
             "python", "-I", "-S", "-m", "unittest", "discover",
