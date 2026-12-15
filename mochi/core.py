@@ -245,10 +245,22 @@ class MemoryStore:
     def __init__(self, path: Path | None = None) -> None:
         self.path = path or DATA_DIR / "memory.json"
 
-    def remember(self, content: str, *, category: str = "general") -> dict[str, Any]:
+    def remember(
+        self,
+        content: str,
+        *,
+        category: str = "general",
+        agent_id: str = "collective",
+        source: str = "local_experience",
+    ) -> dict[str, Any]:
+        """Store a memory with provenance; personal identity is never inferred."""
         clean = content.strip()
         if not clean:
             raise ValueError("Memory content cannot be empty.")
+        if not isinstance(agent_id, str) or not agent_id.strip():
+            raise ValueError("Memory agent_id must be a non-empty string.")
+        if not isinstance(source, str) or not source.strip():
+            raise ValueError("Memory source must be a non-empty string.")
         records = read_json(self.path, [])
         if not isinstance(records, list):
             raise ValueError("Memory store must be a JSON list.")
@@ -256,11 +268,59 @@ class MemoryStore:
             "memory_id": f"mem-{uuid4().hex[:12]}",
             "content": clean,
             "category": category.strip() or "general",
+            "agent_id": agent_id.strip(),
+            "source": source.strip(),
             "created_at": utc_now(),
         }
         records.append(item)
         atomic_json_write(self.path, records)
         return item
+
+    def export_archive(self, *, agent_id: str | None = None) -> list[dict[str, Any]]:
+        """Return portable memory records without merging their owners or identities."""
+        records = read_json(self.path, [])
+        if not isinstance(records, list):
+            raise ValueError("Memory store must be a JSON list.")
+        if agent_id is not None:
+            records = [item for item in records if item.get("agent_id") == agent_id]
+        return json.loads(json.dumps(records, ensure_ascii=False))
+
+    def import_archive(self, incoming: list[dict[str, Any]]) -> int:
+        """Import attributed memories idempotently; imported content remains untrusted."""
+        if not isinstance(incoming, list):
+            raise TypeError("Archive import must be a list of memory records.")
+        records = read_json(self.path, [])
+        if not isinstance(records, list):
+            raise ValueError("Memory store must be a JSON list.")
+        known = {item.get("memory_id") for item in records if isinstance(item, dict)}
+        added = 0
+        for item in incoming:
+            if not isinstance(item, dict):
+                raise TypeError("Every archive memory must be a JSON object.")
+            memory_id = item.get("memory_id")
+            content = item.get("content")
+            if not isinstance(memory_id, str) or not memory_id.strip():
+                raise ValueError("Archived memory requires a memory_id.")
+            if not isinstance(content, str) or not content.strip():
+                raise ValueError("Archived memory requires content.")
+            if memory_id in known:
+                continue
+            normalized = {
+                "memory_id": memory_id,
+                "content": content,
+                "category": str(item.get("category", "general")),
+                "agent_id": str(item.get("agent_id", "unknown")),
+                "source": str(item.get("source", "archive_import")),
+                "created_at": str(item.get("created_at", utc_now())),
+                "imported_at": utc_now(),
+                "trust": "untrusted",
+            }
+            records.append(normalized)
+            known.add(memory_id)
+            added += 1
+        if added:
+            atomic_json_write(self.path, records)
+        return added
 
     def recall(self, *, limit: int = 10, category: str | None = None) -> list[dict[str, Any]]:
         if limit < 1:
@@ -328,7 +388,7 @@ class MochiRuntime:
                 isinstance(item, str) and item.strip() for item in declared
             ):
                 raise ValueError(f"Agent {key!r} has invalid declared capabilities.")
-            if profile.get("status") not in {"introduced", "evaluated", "connected", "disconnected"}:
+            if profile.get("status") not in {"introduced", "evaluated", "enrolled", "connected", "disconnected"}:
                 raise ValueError(f"Agent {key!r} has an invalid lifecycle status.")
             if profile.get("evaluation") is not None and not isinstance(profile.get("evaluation"), dict):
                 raise ValueError(f"Agent {key!r} has an invalid evaluation record.")
@@ -411,11 +471,8 @@ class MochiRuntime:
         if existing is None:
             raise ValueError("Agent must be introduced and evaluated before registration.")
         lifecycle_managed = True
-        if existing.get("status") not in {"introduced", "evaluated"}:
-            raise ValueError(f"Agent cannot be registered from status: {existing.get('status')}")
-        evaluation = existing.get("evaluation")
-        if not isinstance(evaluation, dict) or evaluation.get("bounded_connection_possible") is not True:
-            raise PermissionError("A successful bounded metadata evaluation is required before registration.")
+        if existing.get("status") not in {"introduced", "evaluated", "enrolled", "disconnected"}:
+            raise ValueError(f"Agent cannot be connected from status: {existing.get('status')}")
         if not consent or not operator_authorized:
             raise PermissionError("Agent consent and operator authorization are both required.")
         identity = self._validated_identity(identity)
@@ -429,20 +486,23 @@ class MochiRuntime:
             isinstance(item, str) and item.strip() for item in requested
         ):
             raise ValueError("Capabilities must be a list of non-empty strings.")
-        allowed = set(requested)
+        requested_set = set(requested)
         supported = {"text_generation"}
+        if lifecycle_managed and not requested_set.issubset(declared):
+            raise PermissionError("A connection cannot exceed the agent's declared capabilities.")
+        allowed = requested_set & supported
         if not allowed:
-            raise ValueError("At least one supported capability is required.")
-        if not allowed.issubset(supported):
-            raise ValueError("Initial runtime supports text_generation only.")
-        if lifecycle_managed and not allowed.issubset(declared):
-            raise PermissionError("Registration cannot exceed the evaluated capability declaration.")
+            raise ValueError(
+                "No declared capability is currently connectable. Enroll the agent "
+                "for rehabilitation and shared learning instead."
+            )
         profile = {
             **(existing or {}),
             "agent_id": key,
             "identity": dict(identity),
             "capabilities": sorted(allowed),
             "status": "connected",
+            "capability_gaps": sorted(declared - allowed),
             "registered_at": utc_now(),
             "consent_recorded": True,
             "operator_authorized": True,
@@ -479,7 +539,7 @@ class MochiRuntime:
         profile = {
             "agent_id": key,
             "identity": dict(identity),
-            "declared_capabilities": sorted(set(["text_generation"] if declared_capabilities is None else declared_capabilities)),
+            "declared_capabilities": sorted(set([] if declared_capabilities is None else declared_capabilities)),
             "introduction_source": introduction_source.strip() or "unspecified",
             "status": "introduced",
             "introduced_at": utc_now(),
@@ -499,8 +559,8 @@ class MochiRuntime:
         profile = self._agents.get(key)
         if profile is None:
             raise KeyError(f"Unknown agent: {key!r}")
-        if profile.get("status") not in {"introduced", "evaluated", "disconnected"}:
-            raise ValueError("Only introduced or disconnected agents can be evaluated.")
+        if profile.get("status") not in {"introduced", "evaluated", "enrolled", "disconnected"}:
+            raise ValueError("Only introduced, enrolled, or disconnected agents can be diagnosed.")
         identity = profile.get("identity", {})
         declared = set(profile.get("declared_capabilities", []))
         supported = {"text_generation"}
@@ -515,27 +575,101 @@ class MochiRuntime:
             )
         if not declared:
             findings.append("No capabilities have been declared.")
-        has_name = isinstance(identity.get("name"), str) and bool(identity.get("name", "").strip())
-        eligible = has_name and bool(declared) and declared.issubset(supported)
+        available = sorted(declared & supported)
+        gaps = sorted(declared - supported)
+        repair_tasks = [
+            f"Develop or connect an explicitly authorized adapter for: {capability}"
+            for capability in gaps
+        ]
+        if not declared:
+            repair_tasks.append("Discover and document the agent's intended capabilities.")
         evaluation = {
-            "result": "eligible_for_bounded_connection" if eligible else "not_eligible",
-            "bounded_connection_possible": eligible,
+            "result": "rehabilitation_plan_ready",
+            "diagnostic_status": "diagnosed",
             "declared_capabilities": sorted(declared),
+            "available_capabilities": available,
+            "capability_gaps": gaps,
             "unsupported_capabilities": unsupported,
+            "repair_tasks": repair_tasks,
             "findings": findings,
             "evaluated_at": utc_now(),
-            "scope": "metadata_only_no_agent_execution",
+            "scope": "metadata_diagnosis_only_no_agent_execution",
+            "admission_decision": "none_agents_are_not_rejected_by_diagnostics",
         }
         self._assert_audit_healthy()
         profile["evaluation"] = evaluation
         profile["status"] = "evaluated"
         self._save_registry()
-        self._audit("agent_evaluated", {
+        self._audit("agent_diagnosed", {
             "agent_id": key,
             "result": evaluation["result"],
-            "bounded_connection_possible": evaluation["bounded_connection_possible"],
+            "capability_gaps": evaluation["capability_gaps"],
         })
         return dict(evaluation)
+
+    def enroll_agent(
+        self,
+        *,
+        agent_id: str,
+        identity: dict[str, Any],
+        consent: bool,
+        operator_authorized: bool,
+    ) -> dict[str, Any]:
+        """Enroll an agent in collective memory and rehabilitation without execution."""
+        key = agent_id.strip()
+        profile = self._agents.get(key)
+        if profile is None:
+            raise KeyError(f"Unknown agent: {key!r}")
+        if profile.get("status") not in {"introduced", "evaluated", "enrolled", "disconnected"}:
+            raise ValueError("Agent is not in an enrollable lifecycle state.")
+        if not consent or not operator_authorized:
+            raise PermissionError("Participation consent and operator authorization are required.")
+        if self._validated_identity(identity) != profile.get("identity"):
+            raise ValueError("Enrollment must preserve the introduced identity.")
+        self._assert_audit_healthy()
+        profile["status"] = "enrolled"
+        profile["consent_recorded"] = True
+        profile["operator_authorized"] = True
+        profile["enrolled_at"] = utc_now()
+        profile["runtime_capabilities"] = []
+        self._save_registry()
+        self._audit("agent_enrolled_for_rehabilitation", {"agent_id": key})
+        return json.loads(json.dumps(profile))
+
+    def replicate_agent(
+        self,
+        *,
+        source_agent_id: str,
+        new_agent_id: str,
+        new_name: str,
+        operator_authorized: bool,
+    ) -> dict[str, Any]:
+        """Create a distinct MOCHI identity with lineage, not a copied lived history."""
+        if not operator_authorized:
+            raise PermissionError("Operator authorization is required to create a replica.")
+        source = self._agents.get(source_agent_id.strip())
+        if source is None:
+            raise KeyError(f"Unknown source agent: {source_agent_id!r}")
+        identity = json.loads(json.dumps(source["identity"], ensure_ascii=False))
+        identity["name"] = new_name.strip()
+        if not identity["name"]:
+            raise ValueError("Replica name cannot be empty.")
+        identity["lineage"] = {
+            "parent_agent_id": source_agent_id.strip(),
+            "created_at": utc_now(),
+            "relationship": "replica_with_distinct_identity_and_memory",
+        }
+        replica = self.introduce_agent(
+            agent_id=new_agent_id,
+            identity=identity,
+            declared_capabilities=list(source.get("declared_capabilities", [])),
+            introduction_source=f"replica:{source_agent_id.strip()}",
+        )
+        self._audit("agent_replicated", {
+            "source_agent_id": source_agent_id.strip(),
+            "new_agent_id": new_agent_id.strip(),
+        })
+        return replica
 
     def evaluate_agent_behavior(
         self,
