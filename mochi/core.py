@@ -606,6 +606,8 @@ class MochiRuntime:
         from .internal_state import InternalStateEstimator, InternalStateStore
         self.internal_state = InternalStateStore(internal_state_path or DATA_DIR / "internal_state.json")
         self.internal_state_estimator = InternalStateEstimator()
+        from .runtime_telemetry import RuntimeTelemetryCollector
+        self.telemetry = RuntimeTelemetryCollector()
         self.personality = personality or PersonalityEngine()
         self.lessons = lessons or LessonLedger()
         self.memory = memory or MemoryStore()
@@ -1387,6 +1389,7 @@ class MochiRuntime:
         )
         request_id = f"req-{uuid4().hex[:12]}"
         self._audit("task_dispatched", {"request_id": request_id, "agent_id": key})
+        self.telemetry.task_started(key, len(clean_task))
         try:
             actions_method = getattr(adapter, "generate_with_actions", None)
             planning_method = getattr(adapter, "generate_with_planning", None)
@@ -1440,6 +1443,7 @@ class MochiRuntime:
             if len(response) > 20000:
                 raise ValueError("Agent response exceeds the 20000-character limit.")
         except Exception as exc:
+            self.telemetry.task_finished(key, outcome="failed")
             self._audit("task_failed", {
                 "request_id": request_id,
                 "agent_id": key,
@@ -1453,6 +1457,7 @@ class MochiRuntime:
             "response": response,
             "created_at": utc_now(),
         }
+        self.telemetry.task_finished(key, outcome="completed")
         self._audit("task_completed", {"request_id": request_id, "agent_id": key})
         return result
 
