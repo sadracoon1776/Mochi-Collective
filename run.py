@@ -13,6 +13,7 @@ from __future__ import annotations
 import argparse
 import json
 import tempfile
+import time
 from pathlib import Path
 from typing import Any
 
@@ -24,6 +25,7 @@ from mochi.core import (
     PersonalityEngine,
 )
 from mochi.rehabilitation import RehabilitationManager
+from mochi.supervisor import MochiSupervisor
 
 
 class LocalDemoAdapter:
@@ -53,6 +55,27 @@ def build_runtime(data_dir: Path | None = None) -> MochiRuntime:
         registry_path=folder / "agents.json",
         rehabilitation_path=folder / "rehabilitation.json",
     )
+
+
+def build_supervisor(data_dir: Path | None = None) -> MochiSupervisor:
+    """Build MOCHI's persistent services and authorized adapter supervisor."""
+    return MochiSupervisor(build_runtime(data_dir))
+
+
+def command_start(_: argparse.Namespace) -> int:
+    """Start the local supervisor and keep persistent services available."""
+    supervisor = build_supervisor()
+    result = supervisor.start(host_start_authorized=True)
+    print(json.dumps(result, indent=2))
+    print("MOCHI is running. Press Ctrl+C to shut down.")
+    try:
+        while True:
+            time.sleep(1)
+    except KeyboardInterrupt:
+        print("\\nStopping MOCHI...")
+    finally:
+        supervisor.shutdown()
+    return 0
 
 
 def command_status(_: argparse.Namespace) -> int:
@@ -580,6 +603,9 @@ def make_parser() -> argparse.ArgumentParser:
         description="Mochi Collective — local operator-controlled runtime"
     )
     commands = parser.add_subparsers(dest="command", required=True)
+
+    start = commands.add_parser("start", help="Start persistent local MOCHI services")
+    start.set_defaults(handler=command_start)
 
     status = commands.add_parser("status", help="Show local runtime status")
     status.set_defaults(handler=command_status)
