@@ -27,7 +27,8 @@ jobs:
       - name: Compile Python sources
         run: python -m py_compile mochi/core.py mochi/rehabilitation.py run.py
       - name: Run integrated self-tests
-        run: python run.py self-test
+        run: |
+          python run.py self-test
           python -m mochi.rehabilitation self-test
       - name: Verify runtime status command
         run: python run.py status
