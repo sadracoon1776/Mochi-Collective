@@ -84,6 +84,7 @@ This repository is the canonical source of truth for the MOCHI framework. GitHub
 - **Personal memory spaces:** memory recall can be scoped to one agent ID, preventing one agent's personal memories from being mixed into another agent's record. Archive export/import retains original attribution.
 - **Private agent workspaces:** connected agents can keep notes, plans, and working documents in a separate persistent store. The scoped interface supports listing, reading, creating, updating, and deleting logical text documents without exposing arbitrary host filesystem paths.
 - **Agent-owned task planning:** an opt-in planning interface lets an agent create and revise plans, reorder steps, track pending/in-progress/blocked/completed work, and preserve progress in its own private workspace. Plans are not automatically executed.
+- **Reviewed action proposals:** an agent can submit a bounded action request with a rationale, structured payload, and named permission scopes. Proposals are private to their owner and require operator review. Acceptance records follow-up approval only; it does not execute the action or grant the requested permissions.
 - **Diagnostic-first lifecycle:** metadata diagnosis reports available capabilities, gaps, findings, and repair tasks. It does not make an admission or worthiness decision.
 - **Rehabilitation enrollment:** agents can participate in the collective without having a currently supported execution adapter.
 - **Replication:** creates a new agent identity with parent lineage; it does not copy personal memories.
