@@ -593,6 +593,7 @@ class MochiRuntime:
         objective_path: Path | None = None,
         workspace_path: Path | None = None,
         action_proposal_path: Path | None = None,
+        internal_state_path: Path | None = None,
     ) -> None:
         # Imported lazily because these stores reuse the JSON helpers in this module.
         from .action_proposals import ActionProposalStore
@@ -602,6 +603,9 @@ class MochiRuntime:
         self.objectives = ObjectiveStore(objective_path or DATA_DIR / "objectives.json")
         self.workspace = AgentWorkspaceStore(workspace_path or DATA_DIR / "workspaces.json")
         self.action_proposals = ActionProposalStore(action_proposal_path or DATA_DIR / "action_proposals.json")
+        from .internal_state import InternalStateEstimator, InternalStateStore
+        self.internal_state = InternalStateStore(internal_state_path or DATA_DIR / "internal_state.json")
+        self.internal_state_estimator = InternalStateEstimator()
         self.personality = personality or PersonalityEngine()
         self.lessons = lessons or LessonLedger()
         self.memory = memory or MemoryStore()
@@ -1298,6 +1302,36 @@ class MochiRuntime:
                 and self._adapters.get(key) is adapter
             ),
         )
+
+    def estimate_internal_state(self, agent_id: str, telemetry: dict[str, Any]) -> dict[str, Any]:
+        """Estimate and persist functional state from trusted host telemetry.
+
+        This host-side method is intentionally not exposed through agent tools.
+        State estimates are informational and never grant action permissions.
+        """
+        key = agent_id.strip() if isinstance(agent_id, str) else ""
+        if not key or key not in self._agents:
+            raise KeyError(f"Unknown agent: {agent_id!r}.")
+        self._assert_audit_healthy()
+        estimate = self.internal_state_estimator.estimate(telemetry)
+        rationale = json.dumps(
+            {"dimensions": estimate["rationale"], "telemetry": estimate["telemetry"]},
+            sort_keys=True,
+            ensure_ascii=False,
+        )
+        state = self.internal_state.update(
+            key,
+            estimate["values"],
+            source=estimate["source"],
+            rationale=rationale,
+        )
+        self._audit("internal_state_estimated", {
+            "agent_id": key,
+            "source": estimate["source"],
+            "dimensions": sorted(estimate["values"]),
+            "is_subjective_experience_claim": False,
+        })
+        return {"estimate": estimate, "state": state}
 
     def list_agents(self) -> list[dict[str, Any]]:
         return [json.loads(json.dumps(item)) for item in self._agents.values()]
