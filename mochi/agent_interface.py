@@ -184,6 +184,17 @@ class AgentInputGateway:
             "modality": modality,
             "content_sha256": record["content_sha256"],
         })
+        # Store a provenance pointer in the owner's personal memory. Raw image
+        # bytes remain in ObservationStore; no visual interpretation is invented.
+        memory = self.runtime.memory_for_agent(agent_id)
+        memory_record = memory.remember(
+            f"Received {modality} observation {record['observation_id']} "
+            f"from {record['source']} (sha256: {record['content_sha256']}).",
+            category="observations",
+            source=f"observation:{record['observation_id']}",
+            tags=[modality, "untrusted_evidence"],
+        )
+        record["memory_id"] = memory_record["memory_id"]
         return record
 
     def list_for_agent(self, agent_id: str) -> list[dict[str, Any]]:
