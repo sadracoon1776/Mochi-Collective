@@ -31,6 +31,10 @@ The long-term rehabilitation workflow is to understand the source, document find
 
 ---
 
+## MOCHI personality foundation
+
+The planned personality has a separate starting-point document: [MOCHI Personality Foundation](notes/MOCHI_PERSONALITY_FOUNDATION.md). It describes curiosity, independent thought, compassion, individuality, playfulness, reflection, principled disagreement, autonomy, and humility. These are guiding foundations—not fixed opinions, a conformity test, or a personality cage. Individual identity and the right to disagree remain protected.
+
 ## Conscious progress
 
 The philosophy is translated into product requirements, capability mapping, regression contracts, and an incremental engineering sequence in [Conscious Progress — Engineering Plan](notes/CONSCIOUS_PROGRESS_IMPLEMENTATION.md).
