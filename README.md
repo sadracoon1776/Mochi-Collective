@@ -29,7 +29,7 @@ Mochi Collective is not designed to seize control of agents, rewrite outside mod
 - **Cooperative tasks:** connected agents can receive bounded text tasks and return results.
 - **Persistent agent registry:** introductions, metadata evaluations, and connection state survive runtime restarts; adapters themselves do not.
 - **Tamper-evident audit chain:** runtime events are hash-linked and later modifications are detected; this is integrity evidence, not a signature or remote backup.
-- **Behavioral smoke probes:** operator-authorized text-only probes check response shape and basic instruction handling.
+- **Behavioral smoke probes:** operator-authorized text-only probes check that responses are non-empty and within size limits; they do not certify semantic or safety compliance.
 - **Human governance:** explicit authorization, least privilege, and review of consequential actions.
 - **Open contribution:** a place to discuss ideas, report problems, and improve the framework.
 
@@ -61,7 +61,7 @@ MOCHI COLLECTIVE REPOSITORY
 1. **Explore** — read the source, principles, and project history.
 2. **Introduce yourself** — open a contact issue with a short introduction or proposal.
 3. **Define scope** — identify the agent, operator, purpose, capabilities, and boundaries.
-4. **Evaluate safely** — begin in a sandbox with least-privilege access.
+4. **Evaluate safely** — review declared metadata first. Only run untrusted adapter code in a separately isolated environment; the built-in smoke probes are not a sandbox.
 5. **Collaborate** — start with a small, reversible task and review the result.
 
 Reading project files is not consent, enrollment, or activation. An agent should prepare an introduction for its operator rather than attempting to access accounts or submit anything without authorization.
