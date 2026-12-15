@@ -675,6 +675,8 @@ def self_test() -> None:
         wid = staged["workspace_id"]
         folder = root / "labs" / wid
         assert not (folder / "original" / ".env").exists()
+        assert not (folder / "original" / "config.py").exists()
+        assert "config.py" in staged["excluded_secret_files"]
         original = folder / "original" / "sample.py"
         before_hash = _hash_file(original)
         report = lab.inspect(wid)
