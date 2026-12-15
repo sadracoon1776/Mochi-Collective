@@ -79,8 +79,30 @@ class RehabilitationManager:
                 if payload_hash != artifact.get("payload_sha256"):
                     raise ValueError("Case artifact integrity failed; ledger writes are blocked.")
 
+    def _assert_validations_healthy(self, data: dict[str, Any]) -> None:
+        latest: dict[str, dict[str, Any]] = {}
+        for event in data["events"]:
+            if event.get("kind") == "validation_recorded":
+                latest[event["case_id"]] = event.get("details", {})
+        for case in data["cases"]:
+            validation = case.get("validation")
+            event = latest.get(case["case_id"])
+            if validation is None and event is None:
+                continue
+            if validation is None or event is None:
+                raise ValueError("Case validation record does not match its audit history.")
+            expected = {
+                "passed": validation.get("passed"),
+                "evidence_sha256": validation.get("evidence_sha256"),
+                "candidate_sha256": validation.get("candidate_sha256"),
+                "workspace_id": validation.get("workspace_id"),
+            }
+            if expected != event:
+                raise ValueError("Case validation record differs from its audit history.")
+
     def _event(self, data: dict[str, Any], case_id: str, kind: str, details: dict[str, Any]) -> None:
         self._assert_artifacts_healthy(data)
+        self._assert_validations_healthy(data)
         previous = "0" * 64
         for index, existing in enumerate(data["events"]):
             body = {key: value for key, value in existing.items() if key != "hash"}
@@ -99,8 +121,9 @@ class RehabilitationManager:
         data = self._load()
         try:
             self._assert_artifacts_healthy(data)
-        except ValueError:
-            return {"valid": False, "reason": "case_artifact_integrity_failed", "entries": len(data["events"])}
+            self._assert_validations_healthy(data)
+        except ValueError as exc:
+            return {"valid": False, "reason": str(exc), "entries": len(data["events"])}
         events = data["events"]
         previous = "0" * 64
         for index, event in enumerate(events):
