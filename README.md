@@ -90,6 +90,7 @@ This repository is the canonical source of truth for the MOCHI framework. GitHub
 - **Reviewed lessons:** proposed lessons require operator review before they become shared guidance.
 - **MOCHI/1.0 protocol:** versioned JSON message envelopes for structured communication.
 - **Universal agent input gateway:** `AgentInputGateway` accepts attributed text, image frames, video frames, and structured sensor observations for any known agent without requiring a text-generation adapter. Inputs are bounded, stored as untrusted observations with hashes and provenance, and isolated by agent ID. Image bytes are stored separately and integrity-checked on read. This is an intake API—not automatic camera activation, device discovery, or a live perception model. Sensor capture must be supplied by an explicitly authorized adapter.
+- **Runtime and sensor adapter supervisor:** `MochiSupervisor` starts persistent local services after an explicit startup signal from a trusted host integration. A host may send that signal when an agent encounters MOCHI content, but viewing files cannot execute code by itself. `AdapterSupervisor` starts only adapters explicitly registered as enabled with agent consent and operator authorization. Streaming adapters can submit camera frames or sensor observations through the shared gateway; observations are attributed to the correct agent and a provenance pointer is added to that agent's private memory. Adapter disconnects are recorded and support bounded recovery attempts. The supervisor does not scan devices, import arbitrary plugin files, or activate cameras on its own.
 - **Bounded text adapter:** explicitly connected adapters can handle text tasks. The initial runtime supports text_generation only.
 - **Tamper-evident audit chains:** runtime and rehabilitation events are hash-linked; detected ledger tampering blocks subsequent writes. These chains are not digital signatures or remote backups.
 - **Evidence-led rehabilitation cases:** persistent agent cases track observations, heuristic risk signals, preserved identity snapshots, proposed repairs, validation evidence, and reintegration decisions.
@@ -104,9 +105,11 @@ This repository is the canonical source of truth for the MOCHI framework. GitHub
 - **Rehabilitation-linked scanning:** a scan can append new page text as an observation to an existing rehabilitation case for heuristic risk review.
 
 ### Not implemented yet
+- Built-in camera/device drivers, visual interpretation models, and automatic hardware discovery. The supervisor currently provides the lifecycle contract; a trusted host must supply and explicitly enable a compatible adapter.
+- Automatic startup merely from passive file viewing, without a host integration event. Use `python run.py start` for an explicit local start, or call `MochiSupervisor.start(host_start_authorized=True)` from an authorized host integration.
+- Background agent operation and autonomous source discovery/crawling. Scheduled source scans are available for the operator-maintained URL registry.
 
 - Automatic discovery/contact with outside agents and live provider integrations or network transport.
-- Background agent operation, autonomous source discovery/crawling, and continuous agent monitoring. Scheduled source scans are now available for the operator-maintained URL registry.
 - Autonomous repair selection or unattended patch application. Candidate patch drafting is available only through an explicitly supplied `AgentAdapter`; generated source remains untrusted and requires review and testing.
 - Semantic capability testing beyond operator-supplied declarations and regression evidence. A capability marked verified must be backed by explicit tests, not merely claimed.
 - Distributed or encrypted archive synchronization.
