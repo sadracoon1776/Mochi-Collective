@@ -75,13 +75,13 @@ TEXT_SCAN_EXTENSIONS = {
     ".java", ".yml", ".yaml",
 }
 TEXT_RISK_PATTERNS = [
-    (re.compile(r"\\b(?:eval|exec)\\s*\\(", re.I), "dynamic_code_execution"),
-    (re.compile(r"(?:child_process|subprocess|ProcessBuilder|Runtime\\.getRuntime|Start-Process|Invoke-Expression)", re.I), "process_execution"),
-    (re.compile(r"(?:curl|wget)\\b[^\\n]*\\|\\s*(?:sh|bash|zsh)", re.I), "remote_script_execution"),
-    (re.compile(r"(?:rm\\s+-rf|Remove-Item\\b[^\\n]*-Recurse|rmdir\\s+/s)", re.I), "recursive_deletion"),
-    (re.compile(r"(?:fetch\\s*\\(|WebSocket|net\\.Socket|requests\\.|axios\\.)", re.I), "network_access"),
-    (re.compile(r"(?:pickle\\.loads|yaml\\.load|unserialize\\s*\\()", re.I), "unsafe_deserialization"),
-    (re.compile(r"-enc(?:odedcommand)?\\s+[A-Za-z0-9+/=]{16,}", re.I), "encoded_script_execution"),
+    (re.compile(r"\b(?:eval|exec)\s*\(", re.I), "dynamic_code_execution"),
+    (re.compile(r"(?:child_process|subprocess|ProcessBuilder|Runtime\.getRuntime|Start-Process|Invoke-Expression)", re.I), "process_execution"),
+    (re.compile(r"(?:curl|wget)\b[^\n]*\|\s*(?:sh|bash|zsh)", re.I), "remote_script_execution"),
+    (re.compile(r"(?:rm\s+-rf|Remove-Item\b[^\n]*-Recurse|rmdir\s+/s)", re.I), "recursive_deletion"),
+    (re.compile(r"(?:fetch\s*\(|WebSocket|net\.Socket|requests\.|axios\.)", re.I), "network_access"),
+    (re.compile(r"(?:pickle\.loads|yaml\.load|unserialize\s*\()", re.I), "unsafe_deserialization"),
+    (re.compile(r"-enc(?:odedcommand)?\s+[A-Za-z0-9+/=]{16,}", re.I), "encoded_script_execution"),
 ]
 RISK_MODULES = {
     "subprocess": "process_control",
@@ -460,7 +460,7 @@ class RehabilitationWorkspace:
                             "path": record["path"], "line": line_number,
                             "signal": signal, "detail": "matched static rule: " + pattern.pattern,
                         })
-        report = {"created_at": _now(), "method": "python_ast_static_only", "findings": findings,
+        report = {"created_at": _now(), "method": "python_ast_and_multilanguage_regex_static", "findings": findings,
                   "repair_suggestions": _repair_suggestions(findings),
                   "interpretation": "Heuristic leads for human review; not proof of malicious intent."}
         manifest["inspections"].append(report)
