@@ -2,7 +2,7 @@ name: MOCHI agent intake
 
 on:
   issues:
-    types: [opened, labeled]
+    types: [opened, edited, labeled]
 
 permissions:
   contents: read
@@ -10,7 +10,7 @@ permissions:
 
 jobs:
   initialize-intake:
-    if: github.event.action == 'opened' && startsWith(github.event.issue.title, 'Agent introduction:')
+    if: (github.event.action == 'opened' || github.event.action == 'edited') && startsWith(github.event.issue.title, 'Agent introduction:')
     runs-on: ubuntu-latest
     timeout-minutes: 2
     steps:
@@ -48,6 +48,13 @@ jobs:
             const current = (issue.labels || []).map(label =>
               typeof label === 'string' ? label : label.name
             );
+            if (context.payload.action === 'edited' && current.includes('intake-approved')) {
+              await github.rest.issues.removeLabel({
+                ...context.repo,
+                issue_number: issue.number,
+                name: 'intake-approved'
+              });
+            }
             if (!current.includes('intake-pending')) {
               await github.rest.issues.addLabels({
                 ...context.repo,
@@ -56,14 +63,17 @@ jobs:
               });
             }
 
+            const crypto = require('crypto');
+            const body = issue.body || '';
+            const bodyHash = crypto.createHash('sha256').update(body, 'utf8').digest('hex');
             const marker = '<!-- mochi-intake-initialized:v1 -->';
+            const fingerprint = '<!-- mochi-intake-body-sha256:' + bodyHash + ' -->';
             const comments = await github.paginate(github.rest.issues.listComments, {
               ...context.repo,
               issue_number: issue.number,
               per_page: 100
             });
-            if (!comments.some(comment => comment.body?.includes(marker))) {
-              const body = issue.body || '';
+            if (!comments.some(comment => comment.body?.includes(marker) && comment.body?.includes(fingerprint))) {
               const section = heading => {
                 const headingText = '### ' + heading;
                 const startAt = body.indexOf(headingText);
@@ -103,7 +113,7 @@ jobs:
               await github.rest.issues.createComment({
                 ...context.repo,
                 issue_number: issue.number,
-                body: marker + '\n' + diagnostic
+                body: marker + '\n' + fingerprint + '\n' + diagnostic
               });
             }
 
@@ -128,7 +138,11 @@ jobs:
               return;
             }
 
-            const labels = (issue.labels || []).map(label =>
+            const latestIssue = await github.rest.issues.get({
+              ...context.repo,
+              issue_number: issue.number
+            });
+            const labels = (latestIssue.data.labels || []).map(label =>
               typeof label === 'string' ? label : label.name
             );
             if (!labels.includes('intake-pending')) {
@@ -136,12 +150,37 @@ jobs:
               return;
             }
 
-            const marker = '<!-- mochi-intake-approved:v1 -->';
             const comments = await github.paginate(github.rest.issues.listComments, {
               ...context.repo,
               issue_number: issue.number,
               per_page: 100
             });
+            const initComment = [...comments].reverse().find(comment =>
+              comment.body?.includes('<!-- mochi-intake-initialized:v1 -->')
+            );
+            const diagnosedHash = initComment?.body?.match(/<!-- mochi-intake-body-sha256:([a-f0-9]{64}) -->/)?.[1];
+            const currentHash = crypto.createHash('sha256')
+              .update(latestIssue.data.body || '', 'utf8').digest('hex');
+            if (!diagnosedHash || diagnosedHash !== currentHash) {
+              await github.rest.issues.addLabels({
+                ...context.repo,
+                issue_number: issue.number,
+                labels: ['intake-needs-review']
+              });
+              try {
+                await github.rest.issues.removeLabel({
+                  ...context.repo,
+                  issue_number: issue.number,
+                  name: 'intake-approved'
+                });
+              } catch (error) {
+                if (error.status !== 404) throw error;
+              }
+              core.setFailed('Issue text changed since its latest diagnosis. Approval was withheld; the issue must be re-diagnosed.');
+              return;
+            }
+
+            const marker = '<!-- mochi-intake-approved:v1 -->';
             if (!comments.some(comment => comment.body?.includes(marker))) {
               await github.rest.issues.createComment({
                 ...context.repo,
