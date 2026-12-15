@@ -62,6 +62,12 @@ The next proposed implementation sequence for emotional development is:
 
 The education philosophy is a design direction, not an implemented education product. It favors home- and community-supported curiosity, flexible learning paths, practical exploration, accessible mentors and resources, and replacing unnecessarily invasive conformity-driven structures while preserving children's safety, fair access, and public accountability.
 
+## Security hardening status
+
+The initial security model and hardening roadmap are recorded in [SECURITY.md](SECURITY.md). The initial repository audit identified important boundaries and limitations: caller-supplied boolean authorization flags are not authentication; Python adapters execute with host-process privileges; local JSON and hash chains are not tamper-proof against an actor with filesystem write access; Docker is defense in depth; and resource, path, and supply-chain controls need systematic adversarial tests. Do not expose current in-process authorization APIs to an untrusted network or load untrusted adapters into the host process.
+
+The security hardening sequence begins with a trusted host authorization/capability boundary, followed by adapter isolation, persistence integrity, action security, filesystem/rehabilitation safety, input resistance, availability controls, supply-chain protections, and adversarial regression tests. See [SECURITY.md](SECURITY.md) for the threat model and invariants.
+
 ## Next development slice
 
 Harden the existing emotional store before adding emotional appraisal or response integration.
