@@ -298,8 +298,12 @@ class RehabilitationWorkspace:
                 raise ValueError("Candidate file missing or unsafe: " + record["path"])
             if _hash_file(candidate_file) != record["candidate_sha256"]:
                 raise ValueError("Candidate hash mismatch; review and record the edit first: " + record["path"])
+        cid_file = folder / "container.cid"
+        if cid_file.exists():
+            cid_file.unlink()
         command = [
-            "docker", "run", "--rm", "--network", "none", "--read-only",
+            "docker", "run", "--rm", "--cidfile", str(cid_file),
+            "--network", "none", "--read-only",
             "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
             "--pids-limit", "64", "--memory", "512m", "--cpus", "1",
             "--user", "65534:65534", "--tmpfs", "/tmp:rw,noexec,nosuid,size=64m",
@@ -323,8 +327,19 @@ class RehabilitationWorkspace:
             stdout = exc.stdout.decode("utf-8", "replace") if isinstance(exc.stdout, bytes) else (exc.stdout or "")
             stderr = exc.stderr.decode("utf-8", "replace") if isinstance(exc.stderr, bytes) else (exc.stderr or "")
             output = (stdout + "\n" + stderr)[:MAX_OUTPUT]
+            if cid_file.exists():
+                container_id = cid_file.read_text(encoding="utf-8").strip()
+                if container_id:
+                    try:
+                        subprocess.run(["docker", "kill", container_id], capture_output=True, timeout=10, check=False)
+                        subprocess.run(["docker", "rm", "-f", container_id], capture_output=True, timeout=10, check=False)
+                    except (OSError, subprocess.TimeoutExpired):
+                        error = "timeout_container_cleanup_unconfirmed"
         except FileNotFoundError:
             passed, returncode, error, output = False, None, "docker_not_installed", ""
+        finally:
+            if cid_file.exists():
+                cid_file.unlink()
         report = {
             "created_at": _now(), "runner": "docker_disposable_container",
             "image": image, "network": "disabled", "candidate_mount": "read_only",
