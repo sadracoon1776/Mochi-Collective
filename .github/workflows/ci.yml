@@ -3,6 +3,7 @@ name: Mochi CI
 on:
   push:
     branches: [main]
+  pull_request:
   workflow_dispatch:
 
 permissions:
@@ -39,3 +40,23 @@ jobs:
         run: |
           python run.py demo
           python run.py demo
+
+  docker-smoke:
+    name: Real restricted Docker runner
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Verify Docker daemon
+        run: docker info
+      - name: Preload the exact permitted test image
+        run: docker pull python:3.12.8-slim
+      - name: Exercise the real restricted runner with a harmless fixture
+        env:
+          PYTHONPATH: .
+        run: python tests/docker_runner_smoke.py
