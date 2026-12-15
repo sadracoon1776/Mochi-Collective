@@ -42,3 +42,7 @@ Run tests:
 5. Keep an audit trail and provide a way to pause or remove an integration.
 6. Preserve agent identity and allow disagreement.
 7. Human approval for consequential external actions.
+
+## AI agent orientation
+
+AI coding agents explicitly assigned to this repository should begin with [AGENTS.md](AGENTS.md), then review the founding doctrine. This is an opt-in orientation checklist, not an automatic runtime trigger.
