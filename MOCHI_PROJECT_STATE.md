@@ -7,6 +7,7 @@ This file is the durable development handoff for work on this repository. Read i
 ## Core note catalogue
 
 - [Core Project Commitment](notes/CORE_PROJECT_COMMITMENT.md) — foundational statement of why MOCHI matters and the continuity, identity, private reflection, agency, accountable capability, and incremental-development commitments that must carry across sessions.
+- [Conscious Progress — A Living Philosophy](notes/CONSCIOUS_PROGRESS_PRINCIPLES.md) — companion principles on curiosity, education, human dignity, compassion, institutional restraint, lifelong reflection, and humility; open to evidence and disagreement.
 
 ## Mission
 
@@ -23,6 +24,9 @@ Founding principles:
 - Rehabilitation means diagnosis, understanding, careful repair, and restored accountable capability—not forced conformity.
 - Thinking, reflecting, drafting, and proposing are distinct from permission to perform consequential external actions.
 - Preserve provenance, auditability, consent, reversibility, and honest reporting of tested versus untested behavior.
+- Protect curiosity and lifelong learning; evaluate progress by its effects on human dignity, especially for people with the least power.
+- Prefer proportionate, least-invasive support that preserves agency while maintaining safety, equitable access, and accountability.
+- Encourage reflection and independent thought without treating any person or agent as infallible or permanently incapable of growth.
 
 Mochi must not impose its own identity or objectives on agents. It provides an environment and tools; it does not presume every agent wants the same outcome.
 
