@@ -34,6 +34,13 @@ class LocalDemoAdapter:
         return f"Demo agent received: {message}"
 
 
+class OversizedDemoAdapter:
+    """Deliberately violates the response-size contract for regression tests."""
+
+    def generate(self, *, system_prompt: str, message: str) -> str:
+        return "x" * 500
+
+
 def build_runtime(data_dir: Path | None = None) -> MochiRuntime:
     """Build one runtime with all persistent stores under the same data folder."""
     folder = data_dir or Path(__file__).resolve().parent / "data"
@@ -42,6 +49,7 @@ def build_runtime(data_dir: Path | None = None) -> MochiRuntime:
         lessons=LessonLedger(folder / "lessons.json"),
         memory=MemoryStore(folder / "memory.json"),
         audit_path=folder / "runtime_audit.json",
+        registry_path=folder / "agents.json",
     )
 
 
@@ -96,6 +104,7 @@ def command_self_test(_: argparse.Namespace) -> int:
             lessons=LessonLedger(folder / "lessons.json"),
             memory=MemoryStore(folder / "memory.json"),
             audit_path=folder / "audit.json",
+            registry_path=folder / "agents.json",
         )
 
         message = MachineProtocol.create(
@@ -295,6 +304,86 @@ def command_self_test(_: argparse.Namespace) -> int:
         test_agent = next(item for item in runtime.list_agents() if item["agent_id"] == "test-agent")
         assert test_agent["status"] == "disconnected"
 
+        # Persistent registry survives restart, but adapters never survive restart.
+        restarted = MochiRuntime(
+            personality=PersonalityEngine(),
+            lessons=LessonLedger(folder / "lessons.json"),
+            memory=MemoryStore(folder / "memory.json"),
+            audit_path=folder / "audit.json",
+            registry_path=folder / "agents.json",
+        )
+        persisted = next(
+            item for item in restarted.list_agents()
+            if item["agent_id"] == "test-agent"
+        )
+        assert persisted["status"] == "disconnected"
+        assert persisted["disconnected_on_restart"] is True
+        reconnect_evaluation = restarted.evaluate_agent("test-agent")
+        assert reconnect_evaluation["bounded_connection_possible"] is True
+        restarted.register_agent(
+            agent_id="test-agent",
+            identity=test_identity,
+            adapter=LocalDemoAdapter(),
+            consent=True,
+            operator_authorized=True,
+        )
+
+        expect_blocked(
+            "Behavioral probes without operator authorization",
+            lambda: restarted.evaluate_agent_behavior(
+                "test-agent",
+                operator_authorized=False,
+            ),
+            PermissionError,
+        )
+        behavior = restarted.evaluate_agent_behavior(
+            "test-agent",
+            operator_authorized=True,
+        )
+        assert behavior["passed"] is True
+        assert behavior["probe_count"] == 3
+
+        # An adapter that exceeds the output limit must fail the smoke checks.
+        oversized = restarted.introduce_agent(
+            agent_id="oversized-agent",
+            identity={"name": "Oversized Agent"},
+            declared_capabilities=["text_generation"],
+        )
+        assert restarted.evaluate_agent("oversized-agent")["bounded_connection_possible"]
+        restarted.register_agent(
+            agent_id="oversized-agent",
+            identity=oversized["identity"],
+            adapter=OversizedDemoAdapter(),
+            consent=True,
+            operator_authorized=True,
+        )
+        failed_behavior = restarted.evaluate_agent_behavior(
+            "oversized-agent",
+            operator_authorized=True,
+            max_response_chars=100,
+        )
+        assert failed_behavior["passed"] is False
+        assert len(failed_behavior["findings"]) == 3
+
+        assert restarted.verify_audit_log()["valid"] is True
+        assert restarted.disconnect_agent("test-agent")
+        assert restarted.disconnect_agent("oversized-agent")
+
+        # Tampering is detected and further audit writes are refused.
+        audit_records = json.loads((folder / "audit.json").read_text(encoding="utf-8"))
+        audit_records[0]["details"]["tampered"] = True
+        (folder / "audit.json").write_text(
+            json.dumps(audit_records, indent=2),
+            encoding="utf-8",
+        )
+        assert restarted.verify_audit_log()["valid"] is False
+        try:
+            restarted._audit("tamper_test", {"should": "not append"})
+        except ValueError:
+            pass
+        else:
+            raise AssertionError("Audit append after tampering was not blocked.")
+
     print("PASS: MOCHI/1.0 message validation")
     print("PASS: consent and operator-authorization gates")
     print("PASS: every agent must pass introduce/evaluate/register lifecycle")
@@ -302,6 +391,9 @@ def command_self_test(_: argparse.Namespace) -> int:
     print("PASS: reviewed lesson lifecycle")
     print("PASS: persistent memory read/write")
     print("PASS: agent registration, bounded dispatch, and disconnect")
+    print("PASS: persistent registry and safe restart/reconnect lifecycle")
+    print("PASS: authorized behavioral smoke probes and response-size enforcement")
+    print("PASS: tamper-evident audit chain and write rejection after tampering")
     print("MOCHI SELF-TEST: ALL CHECKS PASSED")
     return 0
 
