@@ -92,8 +92,22 @@ def _public_addresses(host: str, port: int) -> list[ipaddress.IPv4Address | ipad
             ))
         except OSError as exc:
             raise ValueError(f"Could not resolve source hostname: {exc}") from exc
-    if not addresses or any(not address.is_global for address in addresses):
-        raise ValueError("Private, local, and non-public network destinations are not permitted.")
+    nat64_well_known = ipaddress.ip_network("64:ff9b::/96")
+    nat64_local = ipaddress.ip_network("64:ff9b:1::/48")
+    def unsafe(address):
+        if not address.is_global:
+            return True
+        if isinstance(address, ipaddress.IPv6Address):
+            return (
+                address.ipv4_mapped is not None
+                or address.sixtofour is not None
+                or address.teredo is not None
+                or address in nat64_well_known
+                or address in nat64_local
+            )
+        return False
+    if not addresses or any(unsafe(address) for address in addresses):
+        raise ValueError("Private, local, translated, and non-public network destinations are not permitted.")
     return addresses
 
 
@@ -345,7 +359,10 @@ def self_test() -> None:
         parser = _TextExtractor()
         parser.feed("<p>visible</p><script>ignore me</script><style>.hidden{}</style>")
         assert parser.text() == "visible"
-        for bad in ("http://example.org", "https://127.0.0.1/private", "https://localhost/"):
+        for bad in (
+            "http://example.org", "https://127.0.0.1/private", "https://localhost/",
+            "https://[64:ff9b::7f00:1]/", "https://[::ffff:127.0.0.1]/",
+        ):
             try:
                 _validate_public_https_url(bad)
             except ValueError:
