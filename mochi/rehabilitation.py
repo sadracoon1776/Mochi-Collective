@@ -72,7 +72,15 @@ class RehabilitationManager:
         temp.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
         temp.replace(self.path)
 
+    def _assert_artifacts_healthy(self, data: dict[str, Any]) -> None:
+        for case in data["cases"]:
+            for artifact in case.get("artifacts", []):
+                payload_hash = digest(canonical(artifact.get("payload", {})))
+                if payload_hash != artifact.get("payload_sha256"):
+                    raise ValueError("Case artifact integrity failed; ledger writes are blocked.")
+
     def _event(self, data: dict[str, Any], case_id: str, kind: str, details: dict[str, Any]) -> None:
+        self._assert_artifacts_healthy(data)
         previous = "0" * 64
         for index, existing in enumerate(data["events"]):
             body = {key: value for key, value in existing.items() if key != "hash"}
@@ -88,7 +96,12 @@ class RehabilitationManager:
         data["events"].append(event)
 
     def verify_audit(self) -> dict[str, Any]:
-        events = self._load()["events"]
+        data = self._load()
+        try:
+            self._assert_artifacts_healthy(data)
+        except ValueError:
+            return {"valid": False, "reason": "case_artifact_integrity_failed", "entries": len(data["events"])}
+        events = data["events"]
         previous = "0" * 64
         for index, event in enumerate(events):
             body = {key: value for key, value in event.items() if key != "hash"}
@@ -254,7 +267,10 @@ class RehabilitationManager:
         case["validation"] = result
         for repair in case["repairs"]:
             repair["status"] = "validated" if tests_passed else "needs_revision"
-        self._event(data, case_id, "validation_recorded", {"passed": result["passed"], "evidence": result["evidence"]})
+        self._event(data, case_id, "validation_recorded", {
+            "passed": result["passed"], "evidence_sha256": result["evidence_sha256"],
+            "candidate_sha256": result["candidate_sha256"], "workspace_id": workspace_id,
+        })
         self._save(data)
         return result
 
