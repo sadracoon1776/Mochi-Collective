@@ -169,8 +169,14 @@ class RehabilitationManager:
             raise ValueError(f"Invalid rehabilitation transition: {current} -> {target}")
         if target == "quarantined" and not isolation_attested:
             raise PermissionError("Quarantine requires explicit operator attestation that isolation was performed in authorized infrastructure.")
-        if target == "reintegrated" and not (case.get("validation") or {}).get("passed"):
-            raise PermissionError("Reintegration requires a recorded passing validation.")
+        validation = case.get("validation") or {}
+        if target == "reintegrated" and not (
+            validation.get("passed")
+            and re.fullmatch(r"[a-fA-F0-9]{64}", str(validation.get("evidence_sha256", "")))
+            and re.fullmatch(r"[a-fA-F0-9]{64}", str(validation.get("candidate_sha256", "")))
+            and re.fullmatch(r"lab-[a-f0-9]{12}", str(validation.get("workspace_id", "")))
+        ):
+            raise PermissionError("Reintegration requires passing evidence bound to a specific tested workspace and candidate hash.")
         case["state"] = target
         case["history"].append({"state": target, "at": now(), "evidence": evidence.strip()})
         self._event(data, case_id, "state_transition", {"from": current, "to": target, "evidence": evidence.strip()})
