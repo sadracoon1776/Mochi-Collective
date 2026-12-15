@@ -381,12 +381,14 @@ class MochiRuntime:
         memory: MemoryStore | None = None,
         audit_path: Path | None = None,
         registry_path: Path | None = None,
+        rehabilitation_path: Path | None = None,
     ) -> None:
         self.personality = personality or PersonalityEngine()
         self.lessons = lessons or LessonLedger()
         self.memory = memory or MemoryStore()
         self.audit_path = audit_path or DATA_DIR / "runtime_audit.json"
         self.registry_path = registry_path or DATA_DIR / "agents.json"
+        self.rehabilitation_path = rehabilitation_path or DATA_DIR / "rehabilitation.json"
         self._agents = self._load_registry()
         self._adapters: dict[str, AgentAdapter] = {}
 
@@ -814,6 +816,13 @@ class MochiRuntime:
             raise KeyError(f"Unknown agent: {key!r}")
         result = json.loads(json.dumps(profile, ensure_ascii=False))
         result["personal_memories"] = self.memory.recall_agent(key, limit=memory_limit)
+        # Rehabilitation cases remain in their own evidence ledger; expose only
+        # cases belonging to this identity instead of copying or flattening them.
+        from .rehabilitation import RehabilitationManager
+        cases = RehabilitationManager(self.rehabilitation_path).list_cases()
+        result["rehabilitation_cases"] = [
+            case for case in cases if case.get("agent_id") == key
+        ]
         return result
 
     def update_agent_identity(
