@@ -154,7 +154,10 @@ class BoundedActionExecutor:
         if not isinstance(proposal_id, str) or not proposal_id or not isinstance(approval_id, str) or not approval_id:
             raise ValueError("Proposal and approval identifiers are required.")
 
-        with self._lock:
+        # issue() rewrites the same approval file under this lock. Holding it
+        # across the read-modify-write prevents a concurrent issue from being lost.
+        # Lock order is always executor lock, then approval-store lock.
+        with self._lock, self.approvals._lock:
             proposals = self.proposals._load()
             proposal = next((x for x in proposals if x.get("proposal_id") == proposal_id), None)
             if proposal is None:
