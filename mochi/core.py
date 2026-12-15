@@ -497,15 +497,8 @@ class MochiRuntime:
 
     @staticmethod
     def _validated_identity(identity: dict[str, Any]) -> dict[str, Any]:
-        if not isinstance(identity, dict):
-            raise TypeError("Agent identity must be a JSON object.")
-        try:
-            clone = json.loads(json.dumps(identity, ensure_ascii=False))
-        except (TypeError, ValueError) as exc:
-            raise TypeError("Agent identity must contain JSON-compatible values only.") from exc
-        if not isinstance(clone.get("name"), str) or not clone["name"].strip():
-            raise ValueError("Agent identity must include a non-empty string name.")
-        return clone
+        from .identity import validate_identity
+        return validate_identity(identity)
 
     def register_agent(
         self,
