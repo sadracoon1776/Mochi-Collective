@@ -1,0 +1,231 @@
+"""Case-linked orchestration for evidence-driven agent rehabilitation.
+
+This layer coordinates the case ledger and workspace manager. It never grants
+external-agent control or automatically reintegrates a candidate.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+from pathlib import Path
+from typing import Any
+
+from .rehabilitation import RehabilitationManager, canonical, digest
+from .rehab_workspace import RehabilitationWorkspace, _hash_file, _tree_digest, _safe_relative
+
+
+class RehabilitationPipeline:
+    def __init__(
+        self,
+        manager: RehabilitationManager | None = None,
+        workspace: RehabilitationWorkspace | None = None,
+    ) -> None:
+        self.manager = manager or RehabilitationManager()
+        self.workspace = workspace or RehabilitationWorkspace()
+
+    def _case(self, case_id: str) -> dict[str, Any]:
+        for case in self.manager.list_cases():
+            if case["case_id"] == case_id:
+                return case
+        raise KeyError(f"Unknown rehabilitation case: {case_id}")
+
+    def _attach(self, case_id: str, kind: str, payload: dict[str, Any]) -> dict[str, Any]:
+        return self.manager.record_artifact(
+            case_id, kind, payload, operator_authorized=True
+        )
+
+    def stage(self, source: Path, case_id: str, *, operator_authorized: bool) -> dict[str, Any]:
+        case = self._case(case_id)
+        if case["state"] != "rehabilitation":
+            raise ValueError("Move the case into rehabilitation before staging a workspace.")
+        manifest = self.workspace.stage(
+            source, case_id=case_id, operator_authorized=operator_authorized
+        )
+        artifact = self._attach(case_id, "workspace_staged", {
+            "workspace_id": manifest["workspace_id"],
+            "file_count": len(manifest["files"]),
+            "original_tree_sha256": _tree_digest(manifest["files"], "original_sha256"),
+            "source_trust": "untrusted",
+        })
+        return {"workspace": manifest, "case_artifact": artifact}
+
+    def inspect(self, workspace_id: str, *, operator_authorized: bool) -> dict[str, Any]:
+        if not operator_authorized:
+            raise PermissionError("Operator authorization is required to attach inspection evidence.")
+        manifest, _ = self.workspace._load(workspace_id)
+        report = self.workspace.inspect(workspace_id)
+        artifact = self._attach(manifest["case_id"], "static_inspection", {
+            "workspace_id": workspace_id,
+            "method": report["method"],
+            "finding_count": len(report["findings"]),
+            "findings": report["findings"],
+            "interpretation": report["interpretation"],
+        })
+        return {"report": report, "case_artifact": artifact}
+
+    def propose_repair(
+        self, workspace_id: str, relative_path: str, new_text: str, *,
+        description: str, operator_authorized: bool,
+    ) -> dict[str, Any]:
+        manifest, folder = self.workspace._load(workspace_id)
+        case = self._case(manifest["case_id"])
+        if case["state"] != "rehabilitation":
+            raise ValueError("Repair proposals are only permitted while the case is in rehabilitation.")
+        repair = self.workspace.replace_file(
+            workspace_id, relative_path, new_text,
+            description=description, operator_authorized=operator_authorized,
+        )
+        diff = self.workspace.compare(workspace_id, relative_path)
+        original_hash = next(item["original_sha256"] for item in manifest["files"]
+                             if item["path"] == _safe_relative(relative_path).as_posix())
+        ledger_repair = self.manager.propose_repair(
+            manifest["case_id"], description, original_sha256=original_hash, patch_text=diff
+        )
+        artifact = self._attach(manifest["case_id"], "repair_proposed", {
+            "workspace_id": workspace_id, "workspace_repair_id": repair["repair_id"],
+            "ledger_repair_id": ledger_repair["repair_id"], "path": relative_path,
+            "candidate_sha256": repair["candidate_sha256"],
+            "diff_sha256": hashlib.sha256(diff.encode("utf-8")).hexdigest(),
+        })
+        return {"workspace_repair": repair, "ledger_repair": ledger_repair, "case_artifact": artifact}
+
+    def approve_repair(
+        self, workspace_id: str, repair_id: str, *, approval_reason: str,
+        operator_authorized: bool,
+    ) -> dict[str, Any]:
+        manifest, _ = self.workspace._load(workspace_id)
+        repair = self.workspace.approve_repair(
+            workspace_id, repair_id, operator_authorized=operator_authorized,
+            approval_reason=approval_reason,
+        )
+        artifact = self._attach(manifest["case_id"], "repair_approved", {
+            "workspace_id": workspace_id, "repair_id": repair_id,
+            "candidate_sha256": repair["candidate_sha256"],
+            "approval_reason": approval_reason,
+        })
+        return {"repair": repair, "case_artifact": artifact}
+
+    def validate(
+        self, workspace_id: str, *, operator_authorized: bool,
+        timeout_seconds: int = 120,
+    ) -> dict[str, Any]:
+        manifest, _ = self.workspace._load(workspace_id)
+        case_id = manifest["case_id"]
+        case = self._case(case_id)
+        if case["state"] != "rehabilitation":
+            raise ValueError("Case must be in rehabilitation before entering validation.")
+        self.manager.transition(
+            case_id, "validation", operator_authorized=operator_authorized,
+            evidence=f"Workspace {workspace_id} has approved candidate edits ready for restricted testing.",
+        )
+        report = self.workspace.validate_docker(
+            workspace_id, operator_authorized=operator_authorized,
+            timeout_seconds=timeout_seconds,
+        )
+        summary = {key: value for key, value in report.items() if key != "output"}
+        summary["output_sha256"] = hashlib.sha256(report.get("output", "").encode("utf-8")).hexdigest()
+        summary["workspace_id"] = workspace_id
+        evidence = canonical(summary)
+        evidence_hash = digest(evidence)
+        artifact = self._attach(case_id, "restricted_test_evidence", {
+            **summary, "evidence_sha256": evidence_hash,
+        })
+        self.manager.record_validation(
+            case_id, isolated_workspace_attested=True, tests_passed=bool(report["passed"]),
+            evidence=f"Restricted Docker test report {evidence_hash}; candidate {report['candidate_tree_sha256']}.",
+            evidence_sha256=evidence_hash, candidate_sha256=report["candidate_tree_sha256"],
+            workspace_id=workspace_id, operator_authorized=True,
+        )
+        return {"report": report, "evidence_sha256": evidence_hash, "case_artifact": artifact}
+
+    def reintegrate(
+        self, workspace_id: str, *, operator_authorized: bool, evidence: str,
+    ) -> dict[str, Any]:
+        if not operator_authorized:
+            raise PermissionError("Explicit operator authorization is required for reintegration.")
+        if not evidence.strip():
+            raise ValueError("A human-readable reintegration rationale is required.")
+        manifest, folder = self.workspace._load(workspace_id)
+        report = manifest.get("validation") or {}
+        if not report.get("passed"):
+            raise PermissionError("Reintegration requires a passing restricted test report.")
+        for repair in manifest["repairs"]:
+            if repair["status"] not in {"approved", "superseded"}:
+                raise PermissionError("Every current repair must have explicit approval.")
+        actual_records = []
+        for record in manifest["files"]:
+            relative = _safe_relative(record["path"])
+            original = folder / "original" / Path(*relative.parts)
+            candidate = folder / "candidate" / Path(*relative.parts)
+            if _hash_file(original) != record["original_sha256"]:
+                raise ValueError("Preserved original changed; reintegration blocked.")
+            if not candidate.is_file() or _hash_file(candidate) != record["candidate_sha256"]:
+                raise ValueError("Candidate changed after testing; rerun validation.")
+            actual_records.append(record)
+        candidate_hash = _tree_digest(actual_records)
+        if candidate_hash != report.get("candidate_tree_sha256"):
+            raise ValueError("Validated candidate hash does not match current candidate.")
+        case = self._case(manifest["case_id"])
+        validation = case.get("validation") or {}
+        if (not validation.get("passed")
+                or validation.get("workspace_id") != workspace_id
+                or validation.get("candidate_sha256") != candidate_hash
+                or validation.get("evidence_sha256") != report.get("evidence_sha256")):
+            raise PermissionError("Case ledger validation does not match this exact tested workspace.")
+        result = self.manager.transition(
+            manifest["case_id"], "reintegrated", operator_authorized=True, evidence=evidence
+        )
+        artifact = self._attach(manifest["case_id"], "reintegrated", {
+            "workspace_id": workspace_id, "candidate_sha256": candidate_hash,
+            "validation_evidence_sha256": validation["evidence_sha256"],
+            "operator_rationale": evidence,
+        })
+        return {"case": result, "case_artifact": artifact}
+
+
+def self_test() -> None:
+    import tempfile
+    from .rehabilitation import RehabilitationManager
+    from .rehab_workspace import RehabilitationWorkspace
+    with tempfile.TemporaryDirectory(prefix="mochi-pipeline-test-") as tmp:
+        root = Path(tmp)
+        manager = RehabilitationManager(root / "cases.json")
+        case = manager.open_case("pipeline-test-agent", source="synthetic")
+        cid = case["case_id"]
+        manager.transition(cid, "observing", operator_authorized=True, evidence="Synthetic source observed.")
+        manager.transition(cid, "rehabilitation", operator_authorized=True, evidence="Synthetic case approved for rehabilitation.")
+        source = root / "source"
+        source.mkdir()
+        (source / "agent.py").write_text("def safe():\n    return True\n", encoding="utf-8")
+        pipeline = RehabilitationPipeline(manager, RehabilitationWorkspace(root / "labs"))
+        staged = pipeline.stage(source, cid, operator_authorized=True)
+        wid = staged["workspace"]["workspace_id"]
+        inspection = pipeline.inspect(wid, operator_authorized=True)
+        assert inspection["report"]["findings"] == []
+        proposed = pipeline.propose_repair(
+            wid, "agent.py", "def safe():\n    return True\n",
+            description="Synthetic no-op candidate proposal.", operator_authorized=True,
+        )
+        pipeline.approve_repair(
+            wid, proposed["workspace_repair"]["repair_id"],
+            approval_reason="Synthetic test approval.", operator_authorized=True,
+        )
+        # Do not launch Docker in CI. Exercise the reintegration gate against absent evidence.
+        try:
+            pipeline.reintegrate(wid, operator_authorized=True, evidence="Synthetic reintegration attempt.")
+        except PermissionError:
+            pass
+        else:
+            raise AssertionError("Reintegration without restricted test evidence was accepted.")
+        assert manager.verify_audit()["valid"]
+        assert len(manager.list_cases()[0]["artifacts"]) >= 4
+    print("MOCHI REHABILITATION PIPELINE SELF-TEST: ALL CHECKS PASSED")
+
+
+if __name__ == "__main__":
+    import argparse
+    parser = argparse.ArgumentParser(description="MOCHI case-linked rehabilitation pipeline")
+    parser.add_argument("command", choices=["self-test"])
+    args = parser.parse_args()
+    if args.command == "self-test":
+        self_test()
