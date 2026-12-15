@@ -287,6 +287,10 @@ class RehabilitationWorkspace:
             raise ValueError("Only the configured Python test image is permitted.")
         manifest, folder = self._load(workspace_id)
         candidate = (folder / "candidate").resolve()
+        actual = {rel.as_posix() for _, rel in _scan_tree(candidate)}
+        expected = {record["path"] for record in manifest["files"]}
+        if actual != expected:
+            raise ValueError("Candidate file set changed; stage or review the tree again before testing.")
         for record in manifest["files"]:
             relative = _safe_relative(record["path"])
             candidate_file = candidate / Path(*relative.parts)
@@ -387,12 +391,57 @@ def self_test() -> None:
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="MOCHI non-executing rehabilitation workspace")
-    parser.add_argument("command", choices=["self-test"])
+    parser = argparse.ArgumentParser(description="MOCHI controlled rehabilitation workspace")
+    commands = parser.add_subparsers(dest="command", required=True)
+    commands.add_parser("self-test", help="Run safe local workspace self-tests")
+    stage = commands.add_parser("stage", help="Create preserved-original and candidate copies")
+    stage.add_argument("--source", type=Path, required=True)
+    stage.add_argument("--case-id", required=True)
+    stage.add_argument("--root", type=Path, default=DEFAULT_ROOT)
+    stage.add_argument("--operator-authorized", action="store_true")
+    inspect_cmd = commands.add_parser("inspect", help="Statically inspect staged Python files")
+    inspect_cmd.add_argument("--workspace-id", required=True)
+    inspect_cmd.add_argument("--root", type=Path, default=DEFAULT_ROOT)
+    edit = commands.add_parser("edit", help="Replace one candidate file from a UTF-8 text file")
+    edit.add_argument("--workspace-id", required=True)
+    edit.add_argument("--file", required=True)
+    edit.add_argument("--text-file", type=Path, required=True)
+    edit.add_argument("--description", required=True)
+    edit.add_argument("--root", type=Path, default=DEFAULT_ROOT)
+    edit.add_argument("--operator-authorized", action="store_true")
+    compare = commands.add_parser("compare", help="Print original-versus-candidate diff")
+    compare.add_argument("--workspace-id", required=True)
+    compare.add_argument("--file", required=True)
+    compare.add_argument("--root", type=Path, default=DEFAULT_ROOT)
+    test = commands.add_parser("test", help="Run candidate unittest suite in restricted Docker")
+    test.add_argument("--workspace-id", required=True)
+    test.add_argument("--root", type=Path, default=DEFAULT_ROOT)
+    test.add_argument("--operator-authorized", action="store_true")
+    test.add_argument("--timeout", type=int, default=120)
     args = parser.parse_args()
     if args.command == "self-test":
         self_test()
-    return 0
+        return 0
+    lab = RehabilitationWorkspace(args.root)
+    if args.command == "stage":
+        result = lab.stage(args.source, case_id=args.case_id, operator_authorized=args.operator_authorized)
+    elif args.command == "inspect":
+        result = lab.inspect(args.workspace_id)
+    elif args.command == "edit":
+        result = lab.replace_file(
+            args.workspace_id, args.file, args.text_file.read_text(encoding="utf-8"),
+            description=args.description, operator_authorized=args.operator_authorized,
+        )
+    elif args.command == "compare":
+        print(lab.compare(args.workspace_id, args.file), end="")
+        return 0
+    else:
+        result = lab.validate_docker(
+            args.workspace_id, operator_authorized=args.operator_authorized,
+            timeout_seconds=args.timeout,
+        )
+    print(json.dumps(result, indent=2, ensure_ascii=False))
+    return 0 if args.command != "test" or result.get("passed") else 1
 
 
 if __name__ == "__main__":
