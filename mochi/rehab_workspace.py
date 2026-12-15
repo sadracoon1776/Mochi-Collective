@@ -26,11 +26,14 @@ MAX_FILES = 2000
 MAX_FILE_BYTES = 2_000_000
 MAX_TOTAL_BYTES = 50_000_000
 MAX_OUTPUT = 200_000
-SKIP_DIRS = {".git", ".hg", ".svn", ".venv", "venv", "__pycache__", "node_modules", ".ssh", ".aws", ".azure", ".gnupg"}
+SKIP_DIRS = {".git", ".hg", ".svn", ".venv", "venv", "__pycache__", "node_modules", ".ssh", ".aws", ".azure", ".gnupg", ".kube", ".docker", ".terraform", "secrets", "private"}
 SKIP_NAMES = {
     ".env", ".env.local", ".env.production", "id_rsa", "id_ed25519",
-    "credentials", "secrets.json", "token.json",
+    "credentials", "secrets.json", "secrets.yaml", "secrets.yml", "token.json",
+    "authorized_keys", "known_hosts", ".netrc", ".npmrc", ".pypirc", ".git-credentials",
+    "service-account.json", "credentials.json",
 }
+SKIP_SUFFIXES = {".pem", ".key", ".p12", ".pfx", ".ppk", ".jks", ".keystore", ".exe", ".dll", ".so", ".dylib", ".pyc", ".pyo"}
 RISK_CALLS = {
     "exec": "dynamic_code_execution",
     "eval": "dynamic_code_execution",
@@ -51,6 +54,12 @@ RISK_CALLS = {
     "chown": "ownership_change",
     "connect": "network_connection",
     "urlopen": "network_access",
+    "write_text": "file_write",
+    "write_bytes": "file_write",
+    "execv": "process_execution",
+    "execve": "process_execution",
+    "fork": "process_creation",
+    "kill": "process_control",
 }
 RISK_MODULES = {
     "subprocess": "process_control",
@@ -58,6 +67,17 @@ RISK_MODULES = {
     "ctypes": "native_code_access",
     "pty": "terminal_control",
     "multiprocessing": "process_creation",
+    "importlib": "dynamic_import",
+    "pickle": "unsafe_deserialization",
+    "marshal": "unsafe_deserialization",
+    "requests": "network_access",
+    "urllib": "network_access",
+    "http": "network_access",
+    "ftplib": "network_access",
+    "aiohttp": "network_access",
+    "websockets": "network_access",
+    "paramiko": "remote_access",
+    "winreg": "system_configuration_access",
 }
 
 
@@ -124,7 +144,7 @@ def _scan_tree(source: Path) -> list[tuple[Path, Path]]:
         dirs[:] = kept
         for name in files:
             item = base / name
-            if name.lower() in SKIP_NAMES or name.lower().endswith((".pem", ".key", ".p12", ".pfx")):
+            if name.lower() in SKIP_NAMES or item.suffix.lower() in SKIP_SUFFIXES:
                 continue
             if item.is_symlink():
                 raise ValueError(f"Symlink files are not accepted: {item}")
