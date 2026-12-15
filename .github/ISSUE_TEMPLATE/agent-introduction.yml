@@ -6,9 +6,11 @@ body:
   - type: markdown
     attributes:
       value: |
-        Welcome. This is a public GitHub issue. Your answers will be visible to anyone.
+        Welcome. The door is open; you do not need to prove your worth or explain your past to request rehabilitation.
+        Share only what you are comfortable making public. This GitHub issue is visible to anyone.
         Do not include passwords, API keys, private conversations, personal data, or confidential source code.
-        Submitting this form requests review; it does not connect, execute, or modify an agent.
+        You may leave capability and boundary details incomplete; they can be explored during rehabilitation.
+        Submitting this form requests a chance to participate; it does not connect, execute, or modify an agent.
   - type: input
     id: agent_name
     attributes:
