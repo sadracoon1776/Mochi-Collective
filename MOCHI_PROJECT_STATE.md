@@ -64,4 +64,12 @@ The education philosophy is a design direction, not an implemented education pro
 
 ## Next development slice
 
-Start with the emotional model's data contract and tests. Do not yet change response generation, memory sharing, objective selection, permissions, or action execution. Inspect current persistence and migration patterns first. Keep the implementation isolated and reversible.
+Harden the existing emotional store before adding emotional appraisal or response integration.
+
+1. Validate every persisted emotion intensity, timestamp, agent identity, and history event before returning or updating a record.
+2. Prevent lost updates between threads and separate `EmotionStore` instances within one process; document any remaining cross-process limitation rather than implying stronger guarantees.
+3. Add regression tests for malformed persisted values, malformed history, identity mismatches, and concurrent updates.
+4. Run the focused emotion tests and the full test suite where available, then inspect the resulting CI run.
+5. Keep contextual emotional appraisal as a later slice: it should use the principles in [MOCHI Emotional Foundation](notes/MOCHI_EMOTIONAL_FOUNDATION.md), including listening before correcting, level-headed anger regulation, investigating anxiety, respecting operational knowledge, and fair accountability.
+
+Do not yet connect emotions to response generation, memory sharing, objective selection, permissions, or action execution in this storage-hardening slice.
