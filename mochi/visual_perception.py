@@ -7,8 +7,6 @@ Original frames are stored independently from vision-agent interpretations.
 from __future__ import annotations
 
 import hashlib
-import json
-import time
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
@@ -172,44 +170,56 @@ class VisualPerceptionService:
                 source=frame.source, consent=True, operator_authorized=True,
                 media_type=frame.media_type, captured_at=frame.captured_at,
             )
-            interpretation = self.vision_agent.describe_image(
-                image=frame.data, media_type=frame.media_type, prompt=self.prompt,
-            )
-            if not isinstance(interpretation, str) or not interpretation.strip():
-                raise ValueError("Vision agent returned an empty interpretation.")
-            if len(interpretation) > 20_000:
-                raise ValueError("Vision interpretation exceeds the 20000-character limit.")
+            try:
+                interpretation = self.vision_agent.describe_image(
+                    image=frame.data, media_type=frame.media_type, prompt=self.prompt,
+                )
+                if not isinstance(interpretation, str) or not interpretation.strip():
+                    raise ValueError("Vision agent returned an empty interpretation.")
+                if len(interpretation) > 20_000:
+                    raise ValueError("Vision interpretation exceeds the 20000-character limit.")
+            except Exception as exc:
+                store: ObservationStore = self.gateway.store
+                store.set_interpretation(
+                    self.agent_id, observation["observation_id"], {
+                        "agent_id": self.agent_id,
+                        "vision_agent": type(self.vision_agent).__name__,
+                        "prompt": self.prompt,
+                        "frame_sha256": observation["content_sha256"],
+                        "interpreted_at": _now(),
+                        "status": "failed",
+                        "error_type": type(exc).__name__,
+                        "error": str(exc)[:1000],
+                        "trust": "untrusted",
+                    },
+                )
+                raise
+
             interpretation = interpretation.strip()
             interpretation_hash = hashlib.sha256(
                 interpretation.encode("utf-8")
             ).hexdigest()
-            store: ObservationStore = self.gateway.store
-            records = store._records()
-            target = next(
-                (item for item in records
-                 if item.get("observation_id") == observation["observation_id"]
-                 and item.get("agent_id") == self.agent_id),
-                None,
+            store = self.gateway.store
+            store.set_interpretation(
+                self.agent_id, observation["observation_id"], {
+                    "content": interpretation,
+                    "content_sha256": interpretation_hash,
+                    "frame_sha256": observation["content_sha256"],
+                    "agent_id": self.agent_id,
+                    "vision_agent": type(self.vision_agent).__name__,
+                    "prompt": self.prompt,
+                    "interpreted_at": _now(),
+                    "trust": "untrusted",
+                    "status": "pending_review",
+                },
             )
-            if target is None:
-                raise RuntimeError("Stored frame disappeared before interpretation was recorded.")
-            target["interpretation"] = {
-                "content": interpretation,
-                "content_sha256": interpretation_hash,
-                "agent_id": self.agent_id,
-                "vision_agent": type(self.vision_agent).__name__,
-                "prompt": self.prompt,
-                "interpreted_at": _now(),
-                "trust": "untrusted",
-                "status": "pending_review",
-            }
-            atomic_json_write(store.path, records)
             memory = self.gateway.runtime.memory_for_agent(self.agent_id)
             memory_record = memory.remember(
                 f"Visual interpretation for {observation['observation_id']}: {interpretation}",
                 category="visual_interpretations",
                 source=f"observation:{observation['observation_id']}:interpretation",
                 tags=["vision", "untrusted_interpretation", "pending_review"],
+                trust="untrusted",
             )
             result = {
                 "observation_id": observation["observation_id"],
