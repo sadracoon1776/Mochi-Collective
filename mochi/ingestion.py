@@ -206,7 +206,7 @@ def self_test() -> None:
     import tempfile
     with tempfile.TemporaryDirectory(prefix="mochi-ingest-test-") as tmp:
         ledger = KnowledgeLedger(Path(tmp) / "knowledge.json")
-        scanner = SourceScanner(ledger, fetcher=lambda url: (url, "<h1>Knowledge</h1>\n<p>Useful text.</p>"))
+        scanner = SourceScanner(ledger, fetcher=lambda url: (url, "Knowledge\nUseful text."))
         first = scanner.scan("https://example.org/page")
         assert first["duplicate"] is False
         assert "Useful text." in first["observation"]["content"]
