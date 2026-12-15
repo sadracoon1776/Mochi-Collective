@@ -1,0 +1,36 @@
+name: MOCHI scheduled source monitoring
+
+on:
+  schedule:
+    - cron: "23 6 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check out configured source registry
+        uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Scan configured public sources
+        run: |
+          if ! grep -Eq '^[[:space:]]*https://' sources.txt; then
+            echo "No source URLs configured in sources.txt; nothing to scan."
+            printf '[]\n' > scan-report.json
+          else
+            python -m mochi.ingestion batch sources.txt --summary-only > scan-report.json
+          fi
+      - name: Publish metadata-only scan report
+        uses: actions/upload-artifact@v4
+        with:
+          name: mochi-source-scan-report
+          path: scan-report.json
+          if-no-files-found: error
+          retention-days: 14
