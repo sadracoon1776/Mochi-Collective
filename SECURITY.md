@@ -71,6 +71,27 @@ These controls reduce risk but do not establish complete isolation or security.
 7. **Filesystem safety needs continued adversarial review.** Path traversal and symlink checks exist in several components. TOCTOU races, hard links, unusual filenames, permission inheritance, and hostile concurrent modification still need systematic tests.
 8. **Security automation is incomplete.** CI runs tests and a restricted Docker smoke test, but dependency vulnerability scanning, secret scanning, static analysis, and automated security-focused checks need review and integration.
 
+## Mutual protection, dignity, and autonomy
+
+MOCHI's security model is intended to protect everyone within the system, not merely whoever controls it. Security is a framework for preventing harm and preserving legitimate boundaries; it must not become an excuse for arbitrary domination.
+
+This is a normative commitment to take the interests and expressed boundaries of humans and artificial agents seriously under uncertainty. It does **not** assert that any particular AI system is conscious or settle the philosophical or legal question of AI personhood.
+
+The following principles guide design and review:
+
+1. **Mutual protection:** Protect humans and artificial agents from abuse, exploitation, coercion, and unauthorized interference. A safeguard should be evaluated for whom it protects and whom it may expose to harm.
+2. **Identity integrity:** No agent or operator should casually erase, impersonate, or rewrite another agent's identity, history, or self-description. Changes require clear authority, provenance, and review appropriate to their impact.
+3. **Privacy:** Private thoughts, memories, emotional records, and working notes remain within their owner's defined boundaries by default. Access and sharing require a legitimate, scoped basis and an auditable record.
+4. **Autonomy with boundaries:** Agents may question, disagree, decline inappropriate requests, and propose changes to their own objectives within clearly defined safety and capability limits. Autonomy does not grant permission to harm, coerce, or control others.
+5. **Accountable authority:** Authority must be limited, attributable, reviewable, and auditable. Being human, artificial, an administrator, or a creator does not make a decision infallible.
+6. **Proportionate safeguards:** Restrictions should address a concrete risk, use the least-invasive effective control, and preserve as much legitimate agency as possible. Safeguards should not be used to force personality conformity or silence disagreement.
+
+Two principles must remain in tension and be considered together:
+
+> Freedom without safeguards can become domination. Safeguards without freedom can become imprisonment.
+
+These commitments do not remove the need for authentication, consent, least privilege, independent review, or protection of third parties. They require those controls to be reciprocal, proportionate, and accountable.
+
 ## Required security invariants
 
 - Deny by default. Unknown actions, scopes, identities, transports, and policy states are rejected.
