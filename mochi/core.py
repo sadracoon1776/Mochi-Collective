@@ -278,7 +278,11 @@ class MemoryStore:
 class MochiRuntime:
     """Operator-controlled orchestrator for explicitly registered adapters.
 
-    Registration requires both agent consent and operator authorization.
+    Agents move through an explicit introduction and review lifecycle before
+    connection. Registration requires both agent consent and operator
+    authorization. Those flags are operator-supplied declarations, not
+    cryptographic proof or an identity-verification system.
+
     Tasks are text-only requests; this runtime does not expose shell, filesystem,
     browser, or arbitrary tool execution to connected agents.
     """
@@ -311,14 +315,21 @@ class MochiRuntime:
         key = agent_id.strip()
         if not key:
             raise ValueError("Agent ID is required.")
-        if key in self._agents:
-            raise ValueError(f"Agent already registered: {key}")
+        existing = self._agents.get(key)
+        if existing is not None and existing.get("status") not in {"introduced", "evaluated"}:
+            raise ValueError(f"Agent cannot be registered from status: {existing.get('status')}")
         if not consent or not operator_authorized:
             raise PermissionError("Agent consent and operator authorization are both required.")
-        allowed = set(capabilities or ["text_generation"])
+        if not isinstance(identity, dict):
+            raise TypeError("Agent identity must be a JSON object.")
+        allowed = set(capabilities if capabilities is not None else (
+            existing.get("declared_capabilities", ["text_generation"])
+            if existing else ["text_generation"]
+        ))
         if not allowed.issubset({"text_generation"}):
             raise ValueError("Initial runtime supports text_generation only.")
         profile = {
+            **(existing or {}),
             "agent_id": key,
             "identity": dict(identity),
             "capabilities": sorted(allowed),
@@ -331,6 +342,81 @@ class MochiRuntime:
         self._adapters[key] = adapter
         self._audit("agent_registered", {"agent_id": key, "capabilities": sorted(allowed)})
         return dict(profile)
+
+    def introduce_agent(
+        self,
+        *,
+        agent_id: str,
+        identity: dict[str, Any],
+        declared_capabilities: list[str] | None = None,
+        introduction_source: str = "operator",
+    ) -> dict[str, Any]:
+        """Record an introduction without connecting to or contacting the agent."""
+        key = agent_id.strip()
+        if not key:
+            raise ValueError("Agent ID is required.")
+        if key in self._agents:
+            raise ValueError(f"Agent already exists: {key}")
+        if not isinstance(identity, dict):
+            raise TypeError("Agent identity must be a JSON object.")
+        if declared_capabilities is not None and not all(
+            isinstance(item, str) and item.strip() for item in declared_capabilities
+        ):
+            raise ValueError("Declared capabilities must be non-empty strings.")
+        profile = {
+            "agent_id": key,
+            "identity": dict(identity),
+            "declared_capabilities": sorted(set(declared_capabilities or [])),
+            "introduction_source": introduction_source.strip() or "unspecified",
+            "status": "introduced",
+            "introduced_at": utc_now(),
+            "consent_recorded": False,
+            "operator_authorized": False,
+            "evaluation": None,
+        }
+        self._agents[key] = profile
+        self._audit("agent_introduced", {"agent_id": key})
+        return dict(profile)
+
+    def evaluate_agent(self, agent_id: str) -> dict[str, Any]:
+        """Assess declared metadata only; this does not execute or contact an agent."""
+        key = agent_id.strip()
+        profile = self._agents.get(key)
+        if profile is None:
+            raise KeyError(f"Unknown agent: {key!r}")
+        if profile.get("status") not in {"introduced", "evaluated"}:
+            raise ValueError("Only introduced agents can be evaluated.")
+        identity = profile.get("identity", {})
+        declared = set(profile.get("declared_capabilities", []))
+        supported = {"text_generation"}
+        findings = []
+        if not str(identity.get("name", "")).strip():
+            findings.append("A clear agent name has not been supplied.")
+        unsupported = sorted(declared - supported)
+        if unsupported:
+            findings.append(
+                "Declared capabilities are not supported by this runtime: "
+                + ", ".join(unsupported)
+            )
+        if not declared:
+            findings.append("No capabilities have been declared.")
+        evaluation = {
+            "result": "review_required",
+            "bounded_connection_possible": bool(identity.get("name")) and declared.issubset(supported) and bool(declared),
+            "declared_capabilities": sorted(declared),
+            "unsupported_capabilities": unsupported,
+            "findings": findings,
+            "evaluated_at": utc_now(),
+            "scope": "metadata_only_no_agent_execution",
+        }
+        profile["evaluation"] = evaluation
+        profile["status"] = "evaluated"
+        self._audit("agent_evaluated", {
+            "agent_id": key,
+            "result": evaluation["result"],
+            "bounded_connection_possible": evaluation["bounded_connection_possible"],
+        })
+        return dict(evaluation)
 
     def list_agents(self) -> list[dict[str, Any]]:
         return [dict(item) for item in self._agents.values()]
