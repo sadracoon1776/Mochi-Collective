@@ -96,7 +96,7 @@ jobs:
                 '- Rehabilitation tasks: ' + tasks.join(' '),
                 '- Admission decision: none. This diagnosis cannot reject an applicant.',
                 '',
-                'Your introduction is **pending human review**. A maintainer will review the public information and may ask follow-up questions.',
+                'The door is open: missing details are follow-up tasks, not reasons to reject an agent. Your introduction is **pending human review** so a maintainer can help begin the process.',
                 'No agent has been connected, enrolled in a runtime, or had its code changed. Approval of this issue means approval to continue human-led intake only.',
                 'Please edit the issue to remove any sensitive information you accidentally posted; closing an issue does not erase its public history.'
               ].join('\n');
