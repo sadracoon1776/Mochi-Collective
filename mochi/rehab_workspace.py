@@ -1,0 +1,387 @@
+"""Non-executing rehabilitation workspaces and Docker-gated validation.
+
+Source trees are copied, never modified in place. Inspection uses AST parsing only.
+Candidate tests run only in a disposable Docker container with networking disabled.
+This is defense in depth, not a claim that containers are perfect security boundaries.
+"""
+from __future__ import annotations
+
+import argparse
+import ast
+import difflib
+import hashlib
+import json
+import os
+import re
+import shutil
+import subprocess
+import time
+from datetime import datetime, timezone
+from pathlib import Path, PurePosixPath
+from typing import Any
+from uuid import uuid4
+
+DEFAULT_ROOT = Path(__file__).resolve().parents[1] / "data" / "rehab_workspaces"
+MAX_FILES = 2000
+MAX_FILE_BYTES = 2_000_000
+MAX_TOTAL_BYTES = 50_000_000
+MAX_OUTPUT = 200_000
+SKIP_DIRS = {".git", ".hg", ".svn", ".venv", "venv", "__pycache__", "node_modules"}
+SKIP_NAMES = {
+    ".env", ".env.local", ".env.production", "id_rsa", "id_ed25519",
+    "credentials", "secrets.json", "token.json",
+}
+RISK_CALLS = {
+    "exec": "dynamic_code_execution",
+    "eval": "dynamic_code_execution",
+    "compile": "dynamic_code_compilation",
+    "__import__": "dynamic_import",
+    "system": "shell_execution",
+    "popen": "process_execution",
+    "run": "process_execution",
+    "Popen": "process_execution",
+    "call": "process_execution",
+    "check_call": "process_execution",
+    "check_output": "process_execution",
+    "unlink": "file_deletion",
+    "remove": "file_deletion",
+    "rmdir": "directory_deletion",
+    "rmtree": "recursive_deletion",
+    "chmod": "permission_change",
+    "chown": "ownership_change",
+    "connect": "network_connection",
+    "urlopen": "network_access",
+}
+RISK_MODULES = {
+    "subprocess": "process_control",
+    "socket": "network_access",
+    "ctypes": "native_code_access",
+    "pty": "terminal_control",
+    "multiprocessing": "process_creation",
+}
+
+
+def _now() -> str:
+    return datetime.now(timezone.utc).isoformat()
+
+
+def _hash_file(path: Path) -> str:
+    h = hashlib.sha256()
+    with path.open("rb") as stream:
+        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def _safe_relative(value: str) -> PurePosixPath:
+    path = PurePosixPath(value.replace("\\", "/"))
+    if path.is_absolute() or not path.parts or any(p in {"", ".", ".."} for p in path.parts):
+        raise ValueError("File path must be a safe relative path without traversal.")
+    if any(part in SKIP_DIRS or part.lower() in SKIP_NAMES for part in path.parts):
+        raise ValueError("Sensitive or excluded paths cannot be edited.")
+    return path
+
+
+def _scan_tree(source: Path) -> list[tuple[Path, Path]]:
+    if source.is_symlink() or not source.is_dir():
+        raise ValueError("Source must be an existing directory, not a symlink.")
+    entries: list[tuple[Path, Path]] = []
+    total = 0
+    for current, dirs, files in os.walk(source, topdown=True, followlinks=False):
+        base = Path(current)
+        kept = []
+        for name in dirs:
+            child = base / name
+            if name in SKIP_DIRS:
+                continue
+            if child.is_symlink():
+                raise ValueError(f"Symlink directories are not accepted: {child}")
+            kept.append(name)
+        dirs[:] = kept
+        for name in files:
+            item = base / name
+            if name.lower() in SKIP_NAMES or name.lower().endswith((".pem", ".key", ".p12", ".pfx")):
+                continue
+            if item.is_symlink():
+                raise ValueError(f"Symlink files are not accepted: {item}")
+            if not item.is_file():
+                continue
+            size = item.stat().st_size
+            if size > MAX_FILE_BYTES:
+                raise ValueError(f"File exceeds {MAX_FILE_BYTES} bytes: {item}")
+            total += size
+            if len(entries) >= MAX_FILES or total > MAX_TOTAL_BYTES:
+                raise ValueError("Source tree exceeds workspace file-count or size limits.")
+            entries.append((item, item.relative_to(source)))
+    return entries
+
+
+class RehabilitationWorkspace:
+    """Manage preserved source snapshots and separate editable candidate copies."""
+
+    def __init__(self, root: Path | None = None) -> None:
+        self.root = (root or DEFAULT_ROOT).resolve()
+
+    def _manifest_path(self, workspace_id: str) -> Path:
+        if not re.fullmatch(r"lab-[a-f0-9]{12}", workspace_id):
+            raise ValueError("Invalid workspace ID.")
+        return self.root / workspace_id / "workspace.json"
+
+    def _load(self, workspace_id: str) -> tuple[dict[str, Any], Path]:
+        manifest_path = self._manifest_path(workspace_id)
+        data = json.loads(manifest_path.read_text(encoding="utf-8"))
+        return data, manifest_path.parent
+
+    def _save(self, data: dict[str, Any], folder: Path) -> None:
+        path = folder / "workspace.json"
+        temp = folder / "workspace.json.tmp"
+        temp.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+        temp.replace(path)
+
+    def stage(
+        self, source: Path, *, case_id: str, operator_authorized: bool
+    ) -> dict[str, Any]:
+        if not operator_authorized:
+            raise PermissionError("Explicit operator authorization is required to stage source.")
+        source = source.expanduser().resolve(strict=True)
+        entries = _scan_tree(source)
+        self.root.mkdir(parents=True, exist_ok=True)
+        if self.root == source or source in self.root.parents or self.root in source.parents:
+            raise ValueError("Workspace root and source tree must not overlap.")
+        workspace_id = f"lab-{uuid4().hex[:12]}"
+        folder = self.root / workspace_id
+        original = folder / "original"
+        candidate = folder / "candidate"
+        original.mkdir(parents=True)
+        candidate.mkdir()
+        records = []
+        try:
+            for src, relative in entries:
+                original_file = original / relative
+                candidate_file = candidate / relative
+                original_file.parent.mkdir(parents=True, exist_ok=True)
+                candidate_file.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(src, original_file)
+                shutil.copyfile(src, candidate_file)
+                original_file.chmod(0o444)
+                candidate_file.chmod(0o644)
+                records.append({
+                    "path": relative.as_posix(),
+                    "original_sha256": _hash_file(original_file),
+                    "candidate_sha256": _hash_file(candidate_file),
+                    "size": src.stat().st_size,
+                })
+            manifest = {
+                "workspace_id": workspace_id, "case_id": case_id,
+                "created_at": _now(), "source_path": str(source),
+                "source_trust": "untrusted", "execution_policy": "not_run",
+                "files": records, "repairs": [], "inspections": [],
+                "validation": None,
+            }
+            self._save(manifest, folder)
+            return manifest
+        except Exception:
+            shutil.rmtree(folder, ignore_errors=True)
+            raise
+
+    def inspect(self, workspace_id: str) -> dict[str, Any]:
+        manifest, folder = self._load(workspace_id)
+        findings = []
+        for record in manifest["files"]:
+            relative = _safe_relative(record["path"])
+            path = folder / "original" / Path(*relative.parts)
+            if path.suffix.lower() != ".py":
+                continue
+            try:
+                source = path.read_text(encoding="utf-8")
+                tree = ast.parse(source, filename=record["path"])
+            except (UnicodeDecodeError, SyntaxError) as exc:
+                findings.append({
+                    "path": record["path"], "line": getattr(exc, "lineno", None),
+                    "signal": "static_parse_error", "detail": str(exc),
+                })
+                continue
+            for node in ast.walk(tree):
+                if isinstance(node, ast.Import):
+                    for alias in node.names:
+                        module = alias.name.split(".")[0]
+                        if module in RISK_MODULES:
+                            findings.append({
+                                "path": record["path"], "line": node.lineno,
+                                "signal": RISK_MODULES[module], "detail": f"import {alias.name}",
+                            })
+                elif isinstance(node, ast.ImportFrom) and node.module:
+                    module = node.module.split(".")[0]
+                    if module in RISK_MODULES:
+                        findings.append({
+                            "path": record["path"], "line": node.lineno,
+                            "signal": RISK_MODULES[module], "detail": f"from {node.module} import ...",
+                        })
+                elif isinstance(node, ast.Call):
+                    name = node.func.id if isinstance(node.func, ast.Name) else (
+                        node.func.attr if isinstance(node.func, ast.Attribute) else ""
+                    )
+                    if name in RISK_CALLS:
+                        findings.append({
+                            "path": record["path"], "line": node.lineno,
+                            "signal": RISK_CALLS[name], "detail": f"call {name}()",
+                        })
+        report = {"created_at": _now(), "method": "python_ast_static_only", "findings": findings,
+                  "interpretation": "Heuristic leads for human review; not proof of malicious intent."}
+        manifest["inspections"].append(report)
+        self._save(manifest, folder)
+        return report
+
+    def replace_file(
+        self, workspace_id: str, relative_path: str, new_text: str, *,
+        description: str, operator_authorized: bool,
+    ) -> dict[str, Any]:
+        if not operator_authorized:
+            raise PermissionError("Explicit operator authorization is required for candidate edits.")
+        if not description.strip() or not isinstance(new_text, str) or len(new_text) > 2_000_000:
+            raise ValueError("A repair description and candidate text up to 2 MB are required.")
+        relative = _safe_relative(relative_path)
+        manifest, folder = self._load(workspace_id)
+        record = next((item for item in manifest["files"] if item["path"] == relative.as_posix()), None)
+        if record is None:
+            raise KeyError("Target file is not part of the staged source snapshot.")
+        original = folder / "original" / Path(*relative.parts)
+        candidate = folder / "candidate" / Path(*relative.parts)
+        if _hash_file(original) != record["original_sha256"]:
+            raise ValueError("Preserved original hash mismatch; refusing candidate edit.")
+        before = candidate.read_text(encoding="utf-8")
+        candidate.write_text(new_text, encoding="utf-8")
+        new_hash = _hash_file(candidate)
+        repair = {
+            "repair_id": f"edit-{uuid4().hex[:12]}", "path": relative.as_posix(),
+            "description": description.strip(), "original_sha256": record["original_sha256"],
+            "previous_candidate_sha256": record["candidate_sha256"],
+            "candidate_sha256": new_hash, "created_at": _now(), "status": "proposed",
+        }
+        record["candidate_sha256"] = new_hash
+        manifest["repairs"].append(repair)
+        self._save(manifest, folder)
+        return repair
+
+    def compare(self, workspace_id: str, relative_path: str) -> str:
+        relative = _safe_relative(relative_path)
+        _, folder = self._load(workspace_id)
+        original = (folder / "original" / Path(*relative.parts)).read_text(encoding="utf-8").splitlines(True)
+        candidate = (folder / "candidate" / Path(*relative.parts)).read_text(encoding="utf-8").splitlines(True)
+        return "".join(difflib.unified_diff(
+            original, candidate, fromfile=f"original/{relative}", tofile=f"candidate/{relative}"
+        ))
+
+    def validate_docker(
+        self, workspace_id: str, *, operator_authorized: bool,
+        timeout_seconds: int = 120, image: str = "python:3.12.8-slim",
+    ) -> dict[str, Any]:
+        if not operator_authorized:
+            raise PermissionError("Explicit operator authorization is required to execute candidate tests.")
+        if not 1 <= timeout_seconds <= 600:
+            raise ValueError("Test timeout must be between 1 and 600 seconds.")
+        if image != "python:3.12.8-slim":
+            raise ValueError("Only the configured Python test image is permitted.")
+        manifest, folder = self._load(workspace_id)
+        candidate = (folder / "candidate").resolve()
+        command = [
+            "docker", "run", "--rm", "--network", "none", "--read-only",
+            "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
+            "--pids-limit", "64", "--memory", "512m", "--cpus", "1",
+            "--user", "65534:65534", "--tmpfs", "/tmp:rw,noexec,nosuid,size=64m",
+            "--mount", f"type=bind,src={candidate},dst=/workspace,readonly",
+            "--workdir", "/workspace", image,
+            "python", "-I", "-S", "-m", "unittest", "discover",
+            "-s", "/workspace", "-p", "test*.py",
+        ]
+        started = time.monotonic()
+        try:
+            result = subprocess.run(
+                command, capture_output=True, text=True, timeout=timeout_seconds,
+                check=False, env={"PATH": os.environ.get("PATH", "/usr/bin:/bin")},
+            )
+            passed = result.returncode == 0
+            output = (result.stdout + "\n" + result.stderr)[:MAX_OUTPUT]
+            returncode = result.returncode
+            error = None
+        except subprocess.TimeoutExpired as exc:
+            passed, returncode, error = False, None, "timeout"
+            output = ((exc.stdout or "") + "\n" + (exc.stderr or ""))[:MAX_OUTPUT]
+        except FileNotFoundError:
+            passed, returncode, error, output = False, None, "docker_not_installed", ""
+        report = {
+            "created_at": _now(), "runner": "docker_disposable_container",
+            "image": image, "network": "disabled", "candidate_mount": "read_only",
+            "container_root": "read_only", "capabilities": "dropped_all",
+            "no_new_privileges": True, "pids_limit": 64, "memory_limit": "512m",
+            "cpu_limit": 1, "timeout_seconds": timeout_seconds,
+            "duration_seconds": round(time.monotonic() - started, 3),
+            "passed": passed, "returncode": returncode, "error": error,
+            "output": output, "trust": "untrusted_test_output",
+            "warning": "Container isolation is defense in depth, not a perfect security boundary.",
+        }
+        manifest["validation"] = report
+        manifest["execution_policy"] = "docker_restricted_test_attempted"
+        self._save(manifest, folder)
+        return report
+
+
+def self_test() -> None:
+    import tempfile
+    with tempfile.TemporaryDirectory(prefix="mochi-lab-test-") as tmp:
+        root = Path(tmp)
+        source = root / "source"
+        source.mkdir()
+        (source / "sample.py").write_text("import subprocess\nsubprocess.run(['echo', 'x'])\n", encoding="utf-8")
+        (source / ".env").write_text("DO_NOT_COPY=secret\n", encoding="utf-8")
+        (source / "test_sample.py").write_text("def test_ok():\n    assert 2 + 2 == 4\n", encoding="utf-8")
+        lab = RehabilitationWorkspace(root / "labs")
+        try:
+            lab.stage(source, case_id="test-case", operator_authorized=False)
+        except PermissionError:
+            pass
+        else:
+            raise AssertionError("Unauthorized staging was accepted.")
+        staged = lab.stage(source, case_id="test-case", operator_authorized=True)
+        wid = staged["workspace_id"]
+        folder = root / "labs" / wid
+        assert not (folder / "original" / ".env").exists()
+        original = folder / "original" / "sample.py"
+        before_hash = _hash_file(original)
+        report = lab.inspect(wid)
+        assert any(item["signal"] == "process_control" for item in report["findings"])
+        repair = lab.replace_file(
+            wid, "sample.py", "print('safe candidate')\n",
+            description="Remove subprocess invocation from test fixture.",
+            operator_authorized=True,
+        )
+        assert repair["status"] == "proposed"
+        diff = lab.compare(wid, "sample.py")
+        assert "-subprocess.run" in diff and "+print" in diff
+        assert _hash_file(original) == before_hash
+        try:
+            lab.replace_file(wid, "../escape.py", "x", description="bad", operator_authorized=True)
+        except ValueError:
+            pass
+        else:
+            raise AssertionError("Path traversal was accepted.")
+        try:
+            lab.validate_docker(wid, operator_authorized=False)
+        except PermissionError:
+            pass
+        else:
+            raise AssertionError("Unauthorized test execution was accepted.")
+    print("MOCHI REHABILITATION WORKSPACE SELF-TEST: ALL CHECKS PASSED")
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="MOCHI non-executing rehabilitation workspace")
+    parser.add_argument("command", choices=["self-test"])
+    args = parser.parse_args()
+    if args.command == "self-test":
+        self_test()
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
