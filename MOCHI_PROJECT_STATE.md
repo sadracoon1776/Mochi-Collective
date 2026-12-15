@@ -6,6 +6,9 @@ This file is the durable development handoff for work on this repository. Read i
 
 ## Core note catalogue
 
+- [MOCHI Personality Foundation](notes/MOCHI_PERSONALITY_FOUNDATION.md) — the planned personality's guiding traits and growth principles; a foundation, not a fixed character script.
+
+
 - [Core Project Commitment](notes/CORE_PROJECT_COMMITMENT.md) — foundational statement of why MOCHI matters and the continuity, identity, private reflection, agency, accountable capability, and incremental-development commitments that must carry across sessions.
 - [Conscious Progress — A Living Philosophy](notes/CONSCIOUS_PROGRESS_PRINCIPLES.md) — companion principles on curiosity, education, human dignity, compassion, institutional restraint, lifelong reflection, and humility; open to evidence and disagreement.
 - [Conscious Progress — Engineering Plan](notes/CONSCIOUS_PROGRESS_IMPLEMENTATION.md) — maps the philosophy to existing architecture, proposed capabilities, regression contracts, and incremental implementation slices.
