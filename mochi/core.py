@@ -1269,22 +1269,31 @@ class MochiRuntime:
             accepted_lessons=accepted,
             task_context=(
                 "Respond to the bounded text task. You may use only the objective and memory tools explicitly supplied to you."
-                if callable(getattr(adapter, "generate_with_tools", None))
-                else "Respond to the bounded text task. Do not assume tool access."
+                if callable(getattr(adapter, "generate_with_memory", None))
+                else (
+                    "Respond to the bounded text task. You may use only the objective tools explicitly supplied to you."
+                    if callable(getattr(adapter, "generate_with_tools", None))
+                    else "Respond to the bounded text task. Do not assume tool access."
+                )
             ),
         )
         request_id = f"req-{uuid4().hex[:12]}"
         self._audit("task_dispatched", {"request_id": request_id, "agent_id": key})
         try:
+            memory_method = getattr(adapter, "generate_with_memory", None)
             tool_method = getattr(adapter, "generate_with_tools", None)
-            if callable(tool_method):
-                objective_tools = self.objective_access(key, adapter=adapter)
-                memory_tools = self.memory_access(key, adapter=adapter)
+            if callable(memory_method):
+                response = memory_method(
+                    system_prompt=prompt,
+                    message=clean_task,
+                    objective_tools=self.objective_access(key, adapter=adapter),
+                    memory_tools=self.memory_access(key, adapter=adapter),
+                )
+            elif callable(tool_method):
                 response = tool_method(
                     system_prompt=prompt,
                     message=clean_task,
-                    objective_tools=objective_tools,
-                    memory_tools=memory_tools,
+                    objective_tools=self.objective_access(key, adapter=adapter),
                 )
             else:
                 response = adapter.generate(system_prompt=prompt, message=clean_task)
