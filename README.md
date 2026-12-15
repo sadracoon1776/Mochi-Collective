@@ -75,6 +75,8 @@ This repository is the canonical source of truth for the MOCHI framework. GitHub
 
 - **Personality foundation:** shared values and accepted lessons are combined with each agent's preserved identity.
 - **Identity freedom:** profiles preserve personality, preferences, communication style, boundaries, lineage, and custom traits. Agents can submit attributed identity proposals; accepted changes are versioned without erasing prior identity snapshots.
+- **Individual values and beliefs:** identity profiles can preserve attributed `values` and `beliefs` records separately from shared collective culture. Records may be simple strings or structured objects with a statement, source, confidence, status, evidence, and update time. These are agent self-descriptions, not automatically verified facts or collective rules.
+- **Interaction identity:** an optional `interaction_profile` complements personality, preferences, communication style, and boundaries. The personality engine presents these separately from shared culture so agents can retain distinct voices and disagreement styles.
 - **Agent registry:** introductions, diagnosis, enrollment, and connection state persist locally.
 - **Individual identity and recovery records:** every introduction creates a versioned identity snapshot and recovery timeline. Returning agents keep their identity, history, and status; a return never silently reconnects an adapter or grants execution access. Existing registries are migrated in place without replacing established identities.
 - **Personal memory spaces:** memory recall can be scoped to one agent ID, preventing one agent's personal memories from being mixed into another agent's record. Archive export/import retains original attribution.
