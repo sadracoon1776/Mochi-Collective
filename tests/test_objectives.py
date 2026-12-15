@@ -6,7 +6,7 @@ import unittest
 from pathlib import Path
 
 from mochi.objectives import ObjectiveStore
-from mochi.core import MochiRuntime
+from mochi.core import MemoryStore, MochiRuntime
 
 
 class ObjectiveStoreTests(unittest.TestCase):
