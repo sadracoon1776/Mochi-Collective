@@ -179,7 +179,16 @@ class AgentInputGateway:
 
     def __init__(self, runtime: Any, store: ObservationStore | None = None) -> None:
         self.runtime = runtime
-        self.store = store or ObservationStore()
+        if store is None:
+            # Keep observations and image bytes beside the runtime's other stores.
+            # The default runtime still resolves to the historical data/ location.
+            registry = getattr(runtime, "registry_path", None)
+            store = (
+                ObservationStore(Path(registry).parent / "observations.json")
+                if registry is not None
+                else ObservationStore()
+            )
+        self.store = store
 
     def submit(
         self,
