@@ -162,7 +162,7 @@ def command_self_test(_: argparse.Namespace) -> int:
         else:
             raise AssertionError("Unauthorized lesson review was not blocked.")
 
-        # No agent may skip introduction and evaluation.
+        # No agent may skip the introduction record.
         expect_direct_registration_blocked = False
         try:
             runtime.register_agent(
@@ -230,7 +230,7 @@ def command_self_test(_: argparse.Namespace) -> int:
             ValueError,
         )
         expect_blocked(
-            "Capability expansion beyond evaluation",
+            "Capability expansion beyond declared identity",
             lambda: runtime.register_agent(
                 agent_id="lifecycle-default",
                 identity=introduced["identity"],
@@ -239,7 +239,7 @@ def command_self_test(_: argparse.Namespace) -> int:
                 operator_authorized=True,
                 capabilities=["shell"],
             ),
-            ValueError,
+            PermissionError,
         )
         expect_blocked(
             "Identity substitution after evaluation",
