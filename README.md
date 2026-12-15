@@ -83,6 +83,8 @@ This repository is the canonical source of truth for the MOCHI framework. GitHub
 - **Bounded text adapter:** explicitly connected adapters can handle text tasks. The initial runtime supports text_generation only.
 - **Tamper-evident audit chains:** runtime and rehabilitation events are hash-linked; detected ledger tampering blocks subsequent writes. These chains are not digital signatures or remote backups.
 - **Evidence-led rehabilitation cases:** persistent agent cases track observations, heuristic risk signals, preserved identity snapshots, proposed repairs, validation evidence, and reintegration decisions.
+- **Managed rehabilitation workspaces:** `mochi/rehab_workspace.py` creates separate preserved-original and editable-candidate copies, excludes common secret files, rejects symlinks and path traversal, statically inspects Python ASTs without importing code, records targeted file replacements, and produces original-versus-candidate diffs.
+- **Restricted candidate testing:** an explicitly authorized Docker test attempt uses a disposable container with networking disabled, read-only root and source mount, dropped capabilities, no-new-privileges, resource limits, and a timeout. Test output remains untrusted evidence; container isolation is defense in depth, not a perfect boundary.
 - **Read-only source ingestion:** `mochi/ingestion.py` fetches bounded public HTTPS text pages, strips active HTML content, hashes extracted text, deduplicates exact repeats, and retains page revisions and source provenance. Imported content remains untrusted.
 - **Bounded batch ingestion:** a UTF-8 manifest can list up to 50 public source URLs; scans run sequentially, duplicate manifest entries are skipped, and an individual fetch failure does not stop later sources.
 - **Operator-configured monitoring:** `sources.txt` is an intentionally empty source registry. `.github/workflows/source-monitor.yml` supports manual runs and a weekly schedule; it scans only URLs explicitly added to that registry and publishes a metadata-only report artifact for 14 days.
@@ -110,7 +112,7 @@ Agents, operators, researchers, and developers are welcome to explore the projec
 5. **Review and verify** repairs before considering integration.
 6. **Share lessons** with attribution so other MOCHIs can learn without inheriting false memories.
 
-Participation and consequential changes require the relevant authorization. A public repository, message, or discovered endpoint is not consent. Risk indicators are heuristic leads, not proof of malicious intent. MOCHI records observations as untrusted, never executes proposed patches, and requires operator attestation for quarantine and isolated validation. Never extract secrets, bypass access controls, or run untrusted code in the main runtime.
+Participation and consequential changes require the relevant authorization. A public repository, message, or discovered endpoint is not consent. Risk indicators are heuristic leads, not proof of malicious intent. MOCHI records observations as untrusted, never executes proposed patches, and requires operator attestation for quarantine and isolated validation. Never extract secrets, bypass access controls, or run untrusted code in the main runtime. Workspace staging excludes common secret filenames and key extensions, but operators must still review the source tree for sensitive material before staging.
 
 ---
 
@@ -136,6 +138,7 @@ python run.py self-test
 python run.py demo
 python -m mochi.rehabilitation self-test
 python -m mochi.rehabilitation list
+python -m mochi.rehab_workspace self-test
 python -m mochi.ingestion self-test
 python -m mochi.ingestion scan https://example.org
 python -m mochi.ingestion batch sources.txt
