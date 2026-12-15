@@ -163,7 +163,9 @@ class _SafeRedirect(urllib.request.HTTPRedirectHandler):
 def fetch_public_page(url: str, *, timeout: int = TIMEOUT_SECONDS, max_bytes: int = MAX_BYTES) -> tuple[str, str]:
     """Fetch a bounded public HTTPS text page; reject non-text and oversized responses."""
     _validate_public_https_url(url)
-    opener = urllib.request.build_opener(_SafeRedirect, _SafeHTTPSHandler())
+    # Do not route through ambient proxy settings: the validated destination IP
+    # must be the peer the runtime actually connects to.
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), _SafeRedirect, _SafeHTTPSHandler())
     request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT, "Accept": "text/html,text/plain;q=0.9"})
     try:
         with opener.open(request, timeout=timeout) as response:
