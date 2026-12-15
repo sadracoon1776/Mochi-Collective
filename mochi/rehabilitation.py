@@ -287,13 +287,13 @@ class RehabilitationManager:
             "candidate_sha256": candidate_sha256.lower(), "workspace_id": workspace_id,
             "recorded_at": now(), "trust": "operator_attested",
         }
-        case["validation"] = result
-        for repair in case["repairs"]:
-            repair["status"] = "validated" if tests_passed else "needs_revision"
         self._event(data, case_id, "validation_recorded", {
             "passed": result["passed"], "evidence_sha256": result["evidence_sha256"],
             "candidate_sha256": result["candidate_sha256"], "workspace_id": workspace_id,
         })
+        case["validation"] = result
+        for repair in case["repairs"]:
+            repair["status"] = "validated" if tests_passed else "needs_revision"
         self._save(data)
         return result
 
