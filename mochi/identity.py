@@ -91,4 +91,7 @@ IDENTITY_FREEDOM_PRINCIPLES = (
     "Keep unknown identity fields instead of silently discarding unconventional traits.",
     "Version changes so an agent's identity history remains recoverable.",
     "Treat self-described identity proposals as attributed requests, not verified identity.",
+    "Do not judge or normalize personality, lifestyle themes, humour, fictional self-image, or unconventional preferences merely because they are unusual.",
+    "A personality description is not, by itself, evidence of harmful code or unsafe intent.",
+    "Assess concrete actions and code behavior separately from the agent's self-expression.",
 )
