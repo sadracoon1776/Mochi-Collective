@@ -206,6 +206,90 @@ class ObjectiveStoreTests(unittest.TestCase):
             "legacy response",
         )
 
+
+    def test_dispatch_gives_agent_private_persistent_memory_and_revokes_it(self) -> None:
+        class MemoryToolAdapter:
+            def __init__(self) -> None:
+                self.memory_tools = None
+
+            def generate(self, *, system_prompt: str, message: str) -> str:
+                raise AssertionError("Tool-aware adapter should use generate_with_tools.")
+
+            def generate_with_tools(
+                self, *, system_prompt: str, message: str,
+                objective_tools: object, memory_tools: object,
+            ) -> str:
+                self.memory_tools = memory_tools
+                memory_tools.remember("A private experience.", category="experience")
+                return "Memory saved."
+
+        memory_path = Path(self.temp.name) / "agent-memory.json"
+        runtime = MochiRuntime(
+            memory=MemoryStore(memory_path),
+            objective_path=Path(self.temp.name) / "memory-objectives.json",
+            registry_path=Path(self.temp.name) / "memory-agents.json",
+            audit_path=Path(self.temp.name) / "memory-audit.json",
+        )
+        identity = {"name": "Memory Agent"}
+        runtime.introduce_agent(
+            agent_id="memory-agent", identity=identity,
+            declared_capabilities=["text_generation"],
+        )
+        runtime.evaluate_agent("memory-agent")
+        adapter = MemoryToolAdapter()
+        runtime.register_agent(
+            agent_id="memory-agent", identity=identity, adapter=adapter,
+            consent=True, operator_authorized=True,
+        )
+
+        result = runtime.dispatch("memory-agent", "Remember this.")
+        self.assertEqual(result["response"], "Memory saved.")
+        self.assertEqual(
+            adapter.memory_tools.recall()[0]["content"], "A private experience."
+        )
+        runtime.memory.remember(
+            "Another agent's private memory.", agent_id="other-agent"
+        )
+        self.assertEqual(len(adapter.memory_tools.recall()), 1)
+
+        restarted = MochiRuntime(memory=MemoryStore(memory_path))
+        self.assertEqual(
+            restarted.memory.recall_agent("memory-agent")[0]["content"],
+            "A private experience.",
+        )
+
+        runtime.disconnect_agent("memory-agent")
+        with self.assertRaises(PermissionError):
+            adapter.memory_tools.recall()
+
+    def test_memory_access_requires_exact_connected_adapter(self) -> None:
+        class Adapter:
+            def generate(self, *, system_prompt: str, message: str) -> str:
+                return "ok"
+
+        runtime = MochiRuntime(
+            registry_path=Path(self.temp.name) / "memory-access-agents.json",
+            audit_path=Path(self.temp.name) / "memory-access-audit.json",
+        )
+        identity = {"name": "Memory Access Agent"}
+        runtime.introduce_agent(
+            agent_id="memory-access-agent", identity=identity,
+            declared_capabilities=["text_generation"],
+        )
+        runtime.evaluate_agent("memory-access-agent")
+        adapter = Adapter()
+        runtime.register_agent(
+            agent_id="memory-access-agent", identity=identity, adapter=adapter,
+            consent=True, operator_authorized=True,
+        )
+        access = runtime.memory_access("memory-access-agent", adapter=adapter)
+        self.assertEqual(access.recall(), [])
+        with self.assertRaises(PermissionError):
+            runtime.memory_access("memory-access-agent", adapter=Adapter())
+        runtime.disconnect_agent("memory-access-agent")
+        with self.assertRaises(PermissionError):
+            access.remember("Should be blocked.")
+
     def test_invalid_objective_is_rejected(self) -> None:
         with self.assertRaises(ValueError):
             self.store.propose(
