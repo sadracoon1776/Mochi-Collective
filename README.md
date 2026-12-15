@@ -84,6 +84,7 @@ This repository is the canonical source of truth for the MOCHI framework. GitHub
 - **Tamper-evident audit chains:** runtime and rehabilitation events are hash-linked; detected ledger tampering blocks subsequent writes. These chains are not digital signatures or remote backups.
 - **Evidence-led rehabilitation cases:** persistent agent cases track observations, heuristic risk signals, preserved identity snapshots, proposed repairs, validation evidence, and reintegration decisions.
 - **Read-only source ingestion:** `mochi/ingestion.py` fetches bounded public HTTPS text pages, strips active HTML content, hashes extracted text, deduplicates exact repeats, and retains page revisions and source provenance. Imported content remains untrusted.
+- **Bounded batch ingestion:** a UTF-8 manifest can list up to 50 public source URLs; scans run sequentially, duplicate manifest entries are skipped, and an individual fetch failure does not stop later sources.
 - **Rehabilitation-linked scanning:** a scan can append new page text as an observation to an existing rehabilitation case for heuristic risk review.
 
 ### Not implemented yet
@@ -136,6 +137,7 @@ python -m mochi.rehabilitation self-test
 python -m mochi.rehabilitation list
 python -m mochi.ingestion self-test
 python -m mochi.ingestion scan https://example.org
+python -m mochi.ingestion batch sources.txt
 python -m mochi.ingestion list
 ```
 
@@ -155,3 +157,16 @@ python -m mochi.ingestion list
 We are not building a collection of identical copies. We are building a collective where distinct minds can develop, remember, contribute, and recover.
 
 **Make MOCHIs. Make memories. Deliver memory to the archive. Grow. Supply. Rehabilitate.** 🐈
+
+
+### Batch source manifest
+
+Create a UTF-8 text file named `sources.txt` with one HTTPS URL per line. Blank lines and lines beginning with `#` are ignored.
+
+```text
+# Public documentation sources
+https://example.org/
+https://www.python.org/
+```
+
+Run `python -m mochi.ingestion batch sources.txt`. Add `--case-id CASE_ID` to attach newly ingested observations to an existing rehabilitation case. Batch scans are sequential and limited to 50 entries; failures are reported individually and do not stop the remaining sources. All fetched material remains untrusted and pending review.
