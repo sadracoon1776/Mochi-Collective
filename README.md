@@ -86,6 +86,7 @@ This repository is the canonical source of truth for the MOCHI framework. GitHub
 - **Managed rehabilitation workspaces:** `mochi/rehab_workspace.py` creates separate preserved-original and editable-candidate copies, excludes common secret files, rejects symlinks and path traversal, statically inspects Python ASTs without importing code, records targeted file replacements, and produces original-versus-candidate diffs.
 - **Restricted candidate testing:** an explicitly authorized Docker test attempt uses a disposable container with networking disabled, read-only root and source mount, dropped capabilities, no-new-privileges, private IPC, process/file limits, memory/CPU limits, and a timeout. Candidate hashes are checked before and after execution. Test output remains untrusted evidence; container isolation is defense in depth, not a perfect boundary.
 - **Case-linked rehabilitation pipeline:** `mochi/rehab_pipeline.py` attaches workspace snapshots, static findings, repair proposals, approvals, and restricted test evidence to the rehabilitation case ledger. Workspace events are hash chained. Repaired candidates require explicit approval before tests; reintegration requires a passing test report whose evidence digest and candidate-tree hash match the current workspace and case record.
+- **Evidence-linked repair strategies:** historical patterns are derived only from accepted rehabilitation lessons linked to a reintegrated case by agent source and exact candidate hash. Pending and rejected lessons are excluded. Matching patterns can appear as provenance-bearing hints in later repair plans; these are historical associations, not causal proof or automatic repair decisions.
 - **Read-only source ingestion:** `mochi/ingestion.py` fetches bounded public HTTPS text pages, strips active HTML content, hashes extracted text, deduplicates exact repeats, and retains page revisions and source provenance. Imported content remains untrusted.
 - **Bounded batch ingestion:** a UTF-8 manifest can list up to 50 public source URLs; scans run sequentially, duplicate manifest entries are skipped, and an individual fetch failure does not stop later sources.
 - **Operator-configured monitoring:** `sources.txt` is an intentionally empty source registry. `.github/workflows/source-monitor.yml` supports manual runs and a weekly schedule; it scans only URLs explicitly added to that registry and publishes a metadata-only report artifact for 14 days.
@@ -95,7 +96,7 @@ This repository is the canonical source of truth for the MOCHI framework. GitHub
 
 - Automatic discovery/contact with outside agents and live provider integrations or network transport.
 - Background agent operation, autonomous source discovery/crawling, and continuous agent monitoring. Scheduled source scans are now available for the operator-maintained URL registry.
-- Model-generated patch drafting and autonomous repair selection. The current system creates structured repair plans; candidate source text must still be supplied for review.
+- Autonomous repair selection or unattended patch application. Candidate patch drafting is available only through an explicitly supplied `AgentAdapter`; generated source remains untrusted and requires review and testing.
 - Semantic capability testing beyond operator-supplied declarations and regression evidence. A capability marked verified must be backed by explicit tests, not merely claimed.
 - Distributed or encrypted archive synchronization.
 
@@ -220,7 +221,7 @@ The pipeline now builds a structured repair plan from the latest static findings
 
 Capability comparisons keep three ideas separate: what the original declared, what the candidate declares, and what tests explicitly demonstrate. A new declaration is not treated as restored capability until there is supporting test evidence.
 
-Run repeated stability checks after approving a candidate:
+Review accumulated rehabilitation strategy evidence with `python -m mochi.rehab_pipeline strategies --operator-authorized`. Add `--workspace-id WORKSPACE_ID` to attach the report to a case. The report uses accepted lessons only and links patterns to recovered candidate hashes. Matching patterns may enrich a new repair plan as provenance-bearing hints; they do not auto-select or apply repairs.\n\nRun repeated stability checks after approving a candidate:
 
 ```bash
 python -m mochi.rehab_pipeline validate-stability --workspace-id WORKSPACE_ID --rounds 3 --operator-authorized
