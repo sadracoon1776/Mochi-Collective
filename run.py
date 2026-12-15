@@ -54,6 +54,7 @@ def build_runtime(data_dir: Path | None = None) -> MochiRuntime:
         audit_path=folder / "runtime_audit.json",
         registry_path=folder / "agents.json",
         rehabilitation_path=folder / "rehabilitation.json",
+        objective_path=folder / "objectives.json",
     )
 
 
@@ -138,6 +139,7 @@ def command_self_test(_: argparse.Namespace) -> int:
             audit_path=folder / "audit.json",
             registry_path=folder / "agents.json",
             rehabilitation_path=folder / "rehabilitation.json",
+            objective_path=folder / "objectives.json",
         )
 
         message = MachineProtocol.create(
