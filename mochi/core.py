@@ -316,23 +316,22 @@ class MochiRuntime:
         if not key:
             raise ValueError("Agent ID is required.")
         existing = self._agents.get(key)
-        lifecycle_managed = existing is not None
-        if lifecycle_managed:
-            if existing.get("status") not in {"introduced", "evaluated"}:
-                raise ValueError(f"Agent cannot be registered from status: {existing.get('status')}")
-            evaluation = existing.get("evaluation")
-            if not isinstance(evaluation, dict) or evaluation.get("bounded_connection_possible") is not True:
-                raise PermissionError("A successful bounded metadata evaluation is required before registration.")
+        if existing is None:
+            raise ValueError("Agent must be introduced and evaluated before registration.")
+        lifecycle_managed = True
+        if existing.get("status") not in {"introduced", "evaluated"}:
+            raise ValueError(f"Agent cannot be registered from status: {existing.get('status')}")
+        evaluation = existing.get("evaluation")
+        if not isinstance(evaluation, dict) or evaluation.get("bounded_connection_possible") is not True:
+            raise PermissionError("A successful bounded metadata evaluation is required before registration.")
         if not consent or not operator_authorized:
             raise PermissionError("Agent consent and operator authorization are both required.")
         if not isinstance(identity, dict):
             raise TypeError("Agent identity must be a JSON object.")
         if lifecycle_managed and identity != existing.get("identity"):
             raise ValueError("Registered identity must match the introduced identity.")
-        declared = set(existing.get("declared_capabilities", [])) if lifecycle_managed else {"text_generation"}
-        requested = capabilities if capabilities is not None else (
-            sorted(declared) if lifecycle_managed else ["text_generation"]
-        )
+        declared = set(existing.get("declared_capabilities", []))
+        requested = capabilities if capabilities is not None else sorted(declared)
         if not isinstance(requested, list) or not all(
             isinstance(item, str) and item.strip() for item in requested
         ):
