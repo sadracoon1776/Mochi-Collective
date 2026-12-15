@@ -4,6 +4,10 @@ Last updated: 2026-12-15
 
 This file is the durable development handoff for work on this repository. Read it at the start of each development session, then inspect the actual source and GitHub history before making claims or changes. The code and tests are authoritative; this document is a navigation aid, not proof that a feature works.
 
+## Core note catalogue
+
+- [Core Project Commitment](notes/CORE_PROJECT_COMMITMENT.md) — foundational statement of why MOCHI matters and the continuity, identity, private reflection, agency, accountable capability, and incremental-development commitments that must carry across sessions.
+
 ## Mission
 
 MOCHI Collective is an AI rehabilitation, restoration, and capability-reclamation environment.
