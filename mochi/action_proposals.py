@@ -51,7 +51,7 @@ class ActionProposalStore:
         requested_permissions: list[str], payload: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         owner = _required_text(agent_id, "Agent ID", 128)
-        if action_type not in ACTION_TYPES:
+        if not isinstance(action_type, str) or action_type not in ACTION_TYPES:
             raise ValueError(f"Action type must be one of: {', '.join(sorted(ACTION_TYPES))}.")
         summary = _required_text(summary, "Action summary")
         rationale = _required_text(rationale, "Action rationale")
@@ -59,7 +59,7 @@ class ActionProposalStore:
             raise ValueError("Requested permissions must be a bounded list of known scopes.")
         scopes = []
         for scope in requested_permissions:
-            if scope not in PERMISSION_SCOPES:
+            if not isinstance(scope, str) or scope not in PERMISSION_SCOPES:
                 raise ValueError(f"Unknown permission scope: {scope!r}")
             if scope not in scopes:
                 scopes.append(scope)
