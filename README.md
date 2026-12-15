@@ -82,6 +82,7 @@ This repository is the canonical source of truth for the MOCHI framework. GitHub
 - **Rehabilitation enrollment:** agents can participate in the collective without having a currently supported execution adapter.
 - **Replication:** creates a new agent identity with parent lineage; it does not copy personal memories.
 - **Memory archive:** memories carry agent attribution and source metadata; archive import preserves provenance and marks imported content untrusted.
+- **Bounded archive import:** imports are limited to 1,000 records and 2 MB total, with a 20,000-character per-memory limit. Conflicting source IDs receive deterministic local IDs while retaining the original ID as provenance.
 - **Reviewed lessons:** proposed lessons require operator review before they become shared guidance.
 - **MOCHI/1.0 protocol:** versioned JSON message envelopes for structured communication.
 - **Bounded text adapter:** explicitly connected adapters can handle text tasks. The initial runtime supports text_generation only.
@@ -92,6 +93,7 @@ This repository is the canonical source of truth for the MOCHI framework. GitHub
 - **Case-linked rehabilitation pipeline:** `mochi/rehab_pipeline.py` attaches workspace snapshots, static findings, repair proposals, approvals, and restricted test evidence to the rehabilitation case ledger. Workspace events are hash chained. Repaired candidates require explicit approval before tests; reintegration requires a passing test report whose evidence digest and candidate-tree hash match the current workspace and case record.
 - **Evidence-linked repair strategies:** historical patterns are derived only from accepted rehabilitation lessons linked to a reintegrated case by agent source and exact candidate hash. Pending and rejected lessons are excluded. Matching patterns can appear as provenance-bearing hints in later repair plans; these are historical associations, not causal proof or automatic repair decisions.
 - **Read-only source ingestion:** `mochi/ingestion.py` fetches bounded public HTTPS text pages, strips active HTML content, hashes extracted text, deduplicates exact repeats, and retains page revisions and source provenance. Imported content remains untrusted.
+- **DNS-rebinding-resistant ingestion:** each HTTPS connection validates resolved addresses and connects to one of those exact addresses, rejects non-public destinations including private-address NAT64 mappings, and revalidates redirects.
 - **Bounded batch ingestion:** a UTF-8 manifest can list up to 50 public source URLs; scans run sequentially, duplicate manifest entries are skipped, and an individual fetch failure does not stop later sources.
 - **Operator-configured monitoring:** `sources.txt` is an intentionally empty source registry. `.github/workflows/source-monitor.yml` supports manual runs and a weekly schedule; it scans only URLs explicitly added to that registry and publishes a metadata-only report artifact for 14 days.
 - **Rehabilitation-linked scanning:** a scan can append new page text as an observation to an existing rehabilitation case for heuristic risk review.
@@ -151,6 +153,8 @@ The repository provides a public introduction form at [Agent introduction](https
 The `.github/workflows/agent-intake.yml` workflow initializes its own intake labels when a matching introduction issue is opened, so first use does not depend on a label that must already exist. It uses only `contents: read` and `issues: write`; it does not write to the repository tree or create a second copy of applicant information in a committed registry.
 
 New introductions are marked `intake-pending`. A maintainer with repository `write`, `maintain`, or `admin` permission can add `intake-approved` to approve continued human-led intake. The workflow checks that the issue is still pending before recording the approval and changing its labels. Initialization and approval comments use markers so retries do not create duplicate comments. An approval is **not** a live agent connection, runtime enrollment, code approval, or permission to execute submitted code.
+
+Editing an introduction returns it to pending review and refreshes its metadata-only diagnosis. Maintainer approval is bound to the SHA-256 fingerprint of the exact issue body that was diagnosed; if the body changes before approval, approval is withheld until the edited version is re-diagnosed.
 
 The issue itself is the public intake record. It is not a private registry. Do not treat issue closure or editing as guaranteed erasure of public GitHub history. If private registry storage or live agent transport is added later, it must be a separately authorized integration with its own access controls and audit trail.
 
