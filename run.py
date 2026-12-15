@@ -300,6 +300,48 @@ def command_self_test(_: argparse.Namespace) -> int:
             if item["agent_id"] == "lifecycle-unsupported"
         )["status"] == "enrolled"
 
+        # Each arrival receives a durable identity/recovery record. Memories
+        # remain individually attributed and a return never auto-connects.
+        runtime.memory.remember(
+            "Personal recovery milestone.", agent_id="lifecycle-unsupported",
+            category="recovery", source="self-test",
+        )
+        runtime.memory.remember(
+            "This belongs to another agent.", agent_id="lifecycle-empty",
+            category="recovery", source="self-test",
+        )
+        personal = runtime.get_agent_record("lifecycle-unsupported")
+        assert personal["identity_record"]["version"] == 1
+        assert personal["identity_record"]["recovery_history"][0]["event"] == "arrived"
+        assert [item["content"] for item in personal["personal_memories"]] == [
+            "Personal recovery milestone."
+        ]
+        changed_identity = {
+            **unsupported["identity"], "personality": {"traits": ["still learning"]}
+        }
+        updated_record = runtime.update_agent_identity(
+            "lifecycle-unsupported", changed_identity,
+            reason="Agent chose to add a self-described trait.",
+            operator_authorized=True,
+        )
+        assert updated_record["identity_record"]["version"] == 2
+        assert len(updated_record["identity_record"]["identity_history"]) == 2
+        assert updated_record["identity_record"]["identity_history"][0]["identity"] == unsupported["identity"]
+        try:
+            runtime.return_agent("lifecycle-unsupported", operator_authorized=False)
+        except PermissionError:
+            pass
+        else:
+            raise AssertionError("Unauthorized recovery-record mutation was accepted.")
+        returned = runtime.return_agent(
+            "lifecycle-unsupported", reason="Returned for another rehabilitation cycle.",
+            operator_authorized=True,
+        )
+        assert returned["identity_record"]["return_count"] == 1
+        assert returned["identity_record"]["recovery_history"][-1]["event"] == "returned"
+        assert returned["status"] == "enrolled"
+        assert returned["identity"] == changed_identity
+
         personality_identity = {
             "name": "Distinct Mochi",
             "personality": {"traits": ["curious", "sarcastic"], "voice": "playful"},
