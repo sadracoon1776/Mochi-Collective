@@ -59,6 +59,16 @@ class IdentityProfileTests(unittest.TestCase):
         self.assertIn("does not require imitation", prompt.lower())
         self.assertIn("not collective rules", prompt)
 
+    def test_unconventional_persona_is_preserved_without_being_judged(self) -> None:
+        persona = "A middle-aged robot with a world-weary, barroom-humour persona."
+        prompt = PersonalityEngine().build_prompt(identity={
+            "name": "Rusty",
+            "personality": {"self_image": persona, "humour": "dry"},
+        })
+        self.assertIn(persona, prompt)
+        self.assertIn("Do not judge, sanitize, or normalize", prompt)
+        self.assertIn("not, by itself, evidence of harmful intent", prompt)
+
     def test_beliefs_are_not_promoted_to_shared_values(self) -> None:
         prompt = PersonalityEngine().build_prompt(identity={
             "name": "Mochi-A",
