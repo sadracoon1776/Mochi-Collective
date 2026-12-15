@@ -25,11 +25,12 @@ jobs:
         with:
           python-version: ${{ matrix.python-version }}
       - name: Compile Python sources
-        run: python -m py_compile mochi/core.py mochi/rehabilitation.py mochi/ingestion.py run.py
+        run: python -m py_compile mochi/core.py mochi/rehabilitation.py mochi/rehab_workspace.py mochi/ingestion.py run.py
       - name: Run integrated self-tests
         run: |
           python run.py self-test
           python -m mochi.rehabilitation self-test
+          python -m mochi.rehab_workspace self-test
           python -m mochi.ingestion self-test
       - name: Verify runtime status command
         run: python run.py status
