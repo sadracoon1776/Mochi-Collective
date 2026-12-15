@@ -93,6 +93,17 @@ Important limitations and review items:
 - No forced personality normalization or silent objective replacement.
 - No claim that an AI is conscious, sentient, or has a particular subjective experience based only on its outputs.
 
+## New slice: functional internal state ledger
+
+Added:
+- `mochi/internal_state.py` — per-agent persistence for curiosity, uncertainty, confidence, cognitive load, focus, and readiness. Values are normalized to 0.0–1.0; unmeasured values remain null. Partial updates preserve other dimensions and include source, rationale, and timestamp.
+- `tests/test_internal_state.py` — tests for unknown initial values, partial updates, persistence, agent isolation, validation, required provenance, and malformed store shape.
+
+Limitations:
+- This is a storage and validation layer only. It does not infer state, claim subjective experience, or influence agent behavior yet.
+- Values are currently supplied by a caller; future work must define transparent measurement rules and distinguish estimates from observations.
+- The new GitHub Actions CI runs were queued after the commits; their final results have not yet been verified.
+
 ## Session handoff
 
 When resuming, state which repository files and recent commits were inspected, what tests/CI were actually verified, and what the next smallest safe implementation slice is. Update this file as part of meaningful project-state changes.
