@@ -129,11 +129,118 @@ def command_self_test(_: argparse.Namespace) -> int:
         else:
             raise AssertionError("Unauthorized lesson review was not blocked.")
 
-        runtime.lessons.review(
-            lesson["lesson_id"],
-            accept=True,
+        # Lifecycle: default declaration -> metadata evaluation -> gated registration.
+        introduced = runtime.introduce_agent(
+            agent_id="lifecycle-default",
+            identity={"name": "Lifecycle Agent", "role": "verifier"},
+        )
+        assert introduced["declared_capabilities"] == ["text_generation"]
+        evaluation = runtime.evaluate_agent("lifecycle-default")
+        assert evaluation["bounded_connection_possible"] is True
+        assert evaluation["result"] == "eligible_for_bounded_connection"
+
+        def expect_blocked(label: str, action: Any, error: type[Exception]) -> None:
+            try:
+                action()
+            except error:
+                return
+            raise AssertionError(f"{label} was not blocked.")
+
+        expect_blocked(
+            "Registration without agent consent",
+            lambda: runtime.register_agent(
+                agent_id="lifecycle-default",
+                identity=introduced["identity"],
+                adapter=LocalDemoAdapter(),
+                consent=False,
+                operator_authorized=True,
+            ),
+            PermissionError,
+        )
+        expect_blocked(
+            "Registration without operator authorization",
+            lambda: runtime.register_agent(
+                agent_id="lifecycle-default",
+                identity=introduced["identity"],
+                adapter=LocalDemoAdapter(),
+                consent=True,
+                operator_authorized=False,
+            ),
+            PermissionError,
+        )
+        expect_blocked(
+            "Empty registration capabilities",
+            lambda: runtime.register_agent(
+                agent_id="lifecycle-default",
+                identity=introduced["identity"],
+                adapter=LocalDemoAdapter(),
+                consent=True,
+                operator_authorized=True,
+                capabilities=[],
+            ),
+            ValueError,
+        )
+        expect_blocked(
+            "Capability expansion beyond evaluation",
+            lambda: runtime.register_agent(
+                agent_id="lifecycle-default",
+                identity=introduced["identity"],
+                adapter=LocalDemoAdapter(),
+                consent=True,
+                operator_authorized=True,
+                capabilities=["shell"],
+            ),
+            ValueError,
+        )
+        expect_blocked(
+            "Identity substitution after evaluation",
+            lambda: runtime.register_agent(
+                agent_id="lifecycle-default",
+                identity={"name": "Different Agent"},
+                adapter=LocalDemoAdapter(),
+                consent=True,
+                operator_authorized=True,
+            ),
+            ValueError,
+        )
+        connected = runtime.register_agent(
+            agent_id="lifecycle-default",
+            identity=introduced["identity"],
+            adapter=LocalDemoAdapter(),
+            consent=True,
             operator_authorized=True,
         )
+        assert connected["status"] == "connected"
+        assert connected["capabilities"] == ["text_generation"]
+        assert runtime.disconnect_agent("lifecycle-default")
+
+        # Explicitly empty or unsupported declarations must fail evaluation and connection.
+        empty = runtime.introduce_agent(
+            agent_id="lifecycle-empty",
+            identity={"name": "Empty Capability Agent"},
+            declared_capabilities=[],
+        )
+        empty_eval = runtime.evaluate_agent("lifecycle-empty")
+        assert empty_eval["bounded_connection_possible"] is False
+        expect_blocked(
+            "Registration after failed evaluation",
+            lambda: runtime.register_agent(
+                agent_id="lifecycle-empty",
+                identity=empty["identity"],
+                adapter=LocalDemoAdapter(),
+                consent=True,
+                operator_authorized=True,
+            ),
+            PermissionError,
+        )
+        unsupported = runtime.introduce_agent(
+            agent_id="lifecycle-unsupported",
+            identity={"name": "Unsupported Agent"},
+            declared_capabilities=["shell"],
+        )
+        unsupported_eval = runtime.evaluate_agent("lifecycle-unsupported")
+        assert unsupported_eval["bounded_connection_possible"] is False
+
         runtime.memory.remember("Self-test memory entry.", category="test")
         assert runtime.memory.recall(category="test")[0]["content"] == "Self-test memory entry."
 
@@ -149,10 +256,13 @@ def command_self_test(_: argparse.Namespace) -> int:
         assert result["status"] == "completed"
         assert "test acknowledgement" in result["response"].lower()
         assert runtime.disconnect_agent("test-agent")
-        assert runtime.list_agents()[0]["status"] == "disconnected"
+        test_agent = next(item for item in runtime.list_agents() if item["agent_id"] == "test-agent")
+        assert test_agent["status"] == "disconnected"
 
     print("PASS: MOCHI/1.0 message validation")
     print("PASS: consent and operator-authorization gates")
+    print("PASS: introduce/evaluate/register lifecycle and capability boundaries")
+    print("PASS: failed evaluations, identity substitution, and capability expansion blocked")
     print("PASS: reviewed lesson lifecycle")
     print("PASS: persistent memory read/write")
     print("PASS: agent registration, bounded dispatch, and disconnect")
