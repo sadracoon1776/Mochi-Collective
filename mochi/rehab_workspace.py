@@ -61,6 +61,28 @@ RISK_CALLS = {
     "fork": "process_creation",
     "kill": "process_control",
 }
+SECRET_PATTERNS = [
+    re.compile(rb"-----BEGIN (?:RSA |EC |OPENSSH |DSA |PGP )?PRIVATE KEY-----"),
+    re.compile(rb"AKIA[0-9A-Z]{16}"),
+    re.compile(rb"gh[pousr]_[A-Za-z0-9_]{30,}"),
+    re.compile(rb"xox[baprs]-[A-Za-z0-9-]{20,}"),
+    re.compile(rb"AIza[0-9A-Za-z_-]{35}"),
+    re.compile(rb"sk-[A-Za-z0-9]{24,}"),
+]
+TEXT_SCAN_EXTENSIONS = {
+    ".sh", ".bash", ".zsh", ".ps1", ".bat", ".cmd", ".js", ".mjs", ".cjs",
+    ".ts", ".tsx", ".jsx", ".rb", ".php", ".pl", ".lua", ".go", ".rs",
+    ".java", ".yml", ".yaml",
+}
+TEXT_RISK_PATTERNS = [
+    (re.compile(r"\\b(?:eval|exec)\\s*\\(", re.I), "dynamic_code_execution"),
+    (re.compile(r"(?:child_process|subprocess|ProcessBuilder|Runtime\\.getRuntime|Start-Process|Invoke-Expression)", re.I), "process_execution"),
+    (re.compile(r"(?:curl|wget)\\b[^\\n]*\\|\\s*(?:sh|bash|zsh)", re.I), "remote_script_execution"),
+    (re.compile(r"(?:rm\\s+-rf|Remove-Item\\b[^\\n]*-Recurse|rmdir\\s+/s)", re.I), "recursive_deletion"),
+    (re.compile(r"(?:fetch\\s*\\(|WebSocket|net\\.Socket|requests\\.|axios\\.)", re.I), "network_access"),
+    (re.compile(r"(?:pickle\\.loads|yaml\\.load|unserialize\\s*\\()", re.I), "unsafe_deserialization"),
+    (re.compile(r"-enc(?:odedcommand)?\\s+[A-Za-z0-9+/=]{16,}", re.I), "encoded_script_execution"),
+]
 RISK_MODULES = {
     "subprocess": "process_control",
     "socket": "network_access",
@@ -171,6 +193,14 @@ def _safe_relative(value: str) -> PurePosixPath:
     return path
 
 
+def _contains_secret_material(path: Path) -> bool:
+    try:
+        content = path.read_bytes()
+    except OSError:
+        return False
+    return any(pattern.search(content) for pattern in SECRET_PATTERNS)
+
+
 def _scan_tree(source: Path) -> list[tuple[Path, Path]]:
     if source.is_symlink() or not source.is_dir():
         raise ValueError("Source must be an existing directory, not a symlink.")
@@ -228,6 +258,9 @@ class RehabilitationWorkspace:
         records = data.get("files", [])
         if len(records) != staged["details"].get("file_count"):
             raise ValueError("Workspace file manifest differs from its staging record.")
+        excluded_hash = hashlib.sha256(json.dumps(data.get("excluded_secret_files", []), separators=(",", ":")).encode()).hexdigest()
+        if excluded_hash != staged["details"].get("excluded_secret_files_sha256"):
+            raise ValueError("Workspace secret-exclusion manifest differs from its staging record.")
         if _tree_digest(records, "original_sha256") != staged["details"].get("original_tree_sha256"):
             raise ValueError("Preserved-original manifest hash mismatch; workspace is blocked.")
         expected_candidates = {item["path"]: item["original_sha256"] for item in records}
@@ -319,6 +352,10 @@ class RehabilitationWorkspace:
             raise ValueError("Source path itself must not be a symlink.")
         source = source.resolve(strict=True)
         entries = _scan_tree(source)
+        excluded_secret_files = [relative.as_posix() for item, relative in entries
+                                 if _contains_secret_material(item)]
+        entries = [(item, relative) for item, relative in entries
+                   if relative.as_posix() not in set(excluded_secret_files)]
         self.root.mkdir(parents=True, exist_ok=True)
         if self.root == source or source in self.root.parents or self.root in source.parents:
             raise ValueError("Workspace root and source tree must not overlap.")
@@ -349,11 +386,13 @@ class RehabilitationWorkspace:
                 "workspace_id": workspace_id, "case_id": case_id,
                 "created_at": _now(), "source_path": str(source),
                 "source_trust": "untrusted", "execution_policy": "not_run",
-                "files": records, "repairs": [], "inspections": [],
-                "validation": None, "events": [],
+                "files": records, "excluded_secret_files": excluded_secret_files,
+                "repairs": [], "inspections": [], "validation": None, "events": [],
             }
+            excluded_hash = hashlib.sha256(json.dumps(excluded_secret_files, separators=(",", ":")).encode()).hexdigest()
             _event(manifest, "workspace_staged", {"case_id": case_id, "file_count": len(records),
-                                                   "original_tree_sha256": _tree_digest(records, "original_sha256")})
+                                                   "original_tree_sha256": _tree_digest(records, "original_sha256"),
+                                                   "excluded_secret_files_sha256": excluded_hash})
             self._save(manifest, folder)
             return manifest
         except Exception:
