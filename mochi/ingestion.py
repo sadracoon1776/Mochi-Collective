@@ -202,6 +202,48 @@ class SourceScanner:
         return {"source_url": final_url, "characters_extracted": len(content), **result}
 
 
+MAX_BATCH_SOURCES = 50
+
+
+def scan_many(
+    urls: list[str],
+    *,
+    scanner: SourceScanner | None = None,
+    case_id: str | None = None,
+    rehabilitation_manager: Any | None = None,
+    max_sources: int = MAX_BATCH_SOURCES,
+) -> list[dict[str, Any]]:
+    """Scan a bounded URL list sequentially; isolate failures per source."""
+    if max_sources < 1 or max_sources > MAX_BATCH_SOURCES:
+        raise ValueError(f"max_sources must be between 1 and {MAX_BATCH_SOURCES}.")
+    if len(urls) > max_sources:
+        raise ValueError(f"Batch contains {len(urls)} sources; limit is {max_sources}.")
+    active_scanner = scanner or SourceScanner()
+    results: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for raw_url in urls:
+        url = raw_url.strip()
+        if not url or url.startswith("#"):
+            continue
+        if url in seen:
+            results.append({"source_url": url, "status": "duplicate_input"})
+            continue
+        seen.add(url)
+        try:
+            record = active_scanner.scan(
+                url, case_id=case_id, rehabilitation_manager=rehabilitation_manager
+            )
+            results.append({"status": "ingested", **record})
+        except Exception as exc:
+            results.append({
+                "source_url": url,
+                "status": "error",
+                "error_type": type(exc).__name__,
+                "error": str(exc)[:500],
+            })
+    return results
+
+
 def self_test() -> None:
     import tempfile
     with tempfile.TemporaryDirectory(prefix="mochi-ingest-test-") as tmp:
@@ -215,6 +257,24 @@ def self_test() -> None:
         revised = SourceScanner(ledger, fetcher=lambda url: (url, "A revised page.")).scan("https://example.org/page")
         assert revised["observation"]["revision"] == 2
         assert revised["observation"]["supersedes"] == first["observation"]["observation_id"]
+        batch_ledger = KnowledgeLedger(Path(tmp) / "batch.json")
+        def batch_fetch(url: str) -> tuple[str, str]:
+            if "bad" in url:
+                raise ValueError("simulated fetch failure")
+            return url, "batch content"
+        batch = scan_many(
+            ["https://example.org/good", "https://example.org/bad",
+             "https://example.org/good"],
+            scanner=SourceScanner(batch_ledger, fetcher=batch_fetch),
+        )
+        assert [item["status"] for item in batch] == ["ingested", "error", "duplicate_input"]
+        assert len(batch_ledger.list_observations()) == 1
+        try:
+            scan_many(["https://example.org"] * 2, scanner=SourceScanner(batch_ledger), max_sources=1)
+        except ValueError:
+            pass
+        else:
+            raise AssertionError("Oversized batch accepted")
         parser = _TextExtractor()
         parser.feed("<p>visible</p><script>ignore me</script><style>.hidden{}</style>")
         assert parser.text() == "visible"
@@ -234,16 +294,25 @@ def main() -> int:
     scan = sub.add_parser("scan", help="Fetch and ingest one public HTTPS page")
     scan.add_argument("url")
     scan.add_argument("--case-id", default=None, help="Optional existing rehabilitation case ID")
+    batch = sub.add_parser("batch", help="Scan URLs from a UTF-8 text manifest, one URL per line")
+    batch.add_argument("manifest", type=Path)
+    batch.add_argument("--case-id", default=None, help="Optional existing rehabilitation case ID")
     sub.add_parser("list", help="List ingested source observations")
     sub.add_parser("self-test", help="Run offline ingestion tests")
     args = parser.parse_args()
     ledger = KnowledgeLedger()
-    if args.command == "scan":
+    if args.command in {"scan", "batch"}:
         manager = None
         if args.case_id:
             from .rehabilitation import RehabilitationManager
             manager = RehabilitationManager()
-        result = SourceScanner(ledger).scan(args.url, case_id=args.case_id, rehabilitation_manager=manager)
+        scanner = SourceScanner(ledger)
+        if args.command == "scan":
+            result = scanner.scan(args.url, case_id=args.case_id, rehabilitation_manager=manager)
+        else:
+            lines = args.manifest.read_text(encoding="utf-8").splitlines()
+            urls = [line.strip() for line in lines if line.strip() and not line.lstrip().startswith("#")]
+            result = scan_many(urls, scanner=scanner, case_id=args.case_id, rehabilitation_manager=manager)
         print(json.dumps(result, indent=2, ensure_ascii=False))
     elif args.command == "list":
         print(json.dumps(ledger.list_observations(), indent=2, ensure_ascii=False))
