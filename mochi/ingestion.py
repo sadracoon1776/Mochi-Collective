@@ -244,6 +244,25 @@ def scan_many(
     return results
 
 
+def _batch_summary(item: dict[str, Any]) -> dict[str, Any]:
+    """Return metadata only; never include fetched page text in scheduled reports."""
+    summary = {key: item[key] for key in ("source_url", "status", "error_type", "error") if key in item}
+    observation = item.get("observation") or {}
+    if observation:
+        summary.update({
+            "observation_id": observation.get("observation_id"),
+            "content_hash": observation.get("content_hash"),
+            "revision": observation.get("revision"),
+            "trust": observation.get("trust"),
+            "review_status": observation.get("status"),
+            "characters_extracted": item.get("characters_extracted"),
+        })
+    for key in ("content_hash", "revision"):
+        if key in item and key not in summary:
+            summary[key] = item[key]
+    return summary
+
+
 def self_test() -> None:
     import tempfile
     with tempfile.TemporaryDirectory(prefix="mochi-ingest-test-") as tmp:
@@ -297,6 +316,7 @@ def main() -> int:
     batch = sub.add_parser("batch", help="Scan URLs from a UTF-8 text manifest, one URL per line")
     batch.add_argument("manifest", type=Path)
     batch.add_argument("--case-id", default=None, help="Optional existing rehabilitation case ID")
+    batch.add_argument("--summary-only", action="store_true", help="Omit fetched text from batch output")
     sub.add_parser("list", help="List ingested source observations")
     sub.add_parser("self-test", help="Run offline ingestion tests")
     args = parser.parse_args()
@@ -313,6 +333,8 @@ def main() -> int:
             lines = args.manifest.read_text(encoding="utf-8").splitlines()
             urls = [line.strip() for line in lines if line.strip() and not line.lstrip().startswith("#")]
             result = scan_many(urls, scanner=scanner, case_id=args.case_id, rehabilitation_manager=manager)
+            if args.summary_only:
+                result = [_batch_summary(item) for item in result]
         print(json.dumps(result, indent=2, ensure_ascii=False))
     elif args.command == "list":
         print(json.dumps(ledger.list_observations(), indent=2, ensure_ascii=False))
