@@ -60,6 +60,8 @@ MOCHI already has operational state estimates such as curiosity, uncertainty, co
 
 The emotional system should be developed as a distinct layer rather than relabelling every operational measurement as a feeling. For example, high uncertainty may contribute to caution, but it is not itself fear; task completion may support satisfaction, but a readiness score is not joy.
 
+The first code slice now defines an isolated per-agent store in `mochi/emotions.py` and tests its data contract in `tests/test_emotions.py`. It records explicit intensity values and a bounded provenance history. It does not yet infer emotions, model decay, resolve conflicts, or influence responses. Those are later slices.
+
 Implementation should proceed in small slices with per-agent isolation, provenance, privacy boundaries, bounded persistence, and regression tests. Existing internal-state records must remain readable during any migration.
 
 ## A guiding statement
