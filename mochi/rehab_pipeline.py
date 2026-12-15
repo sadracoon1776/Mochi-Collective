@@ -329,7 +329,7 @@ def self_test() -> None:
         source = root / "source"
         source.mkdir()
         (source / "agent.py").write_text("def safe():\n    return True\n", encoding="utf-8")
-        pipeline = RehabilitationPipeline(manager, RehabilitationWorkspace(root / "labs"))
+        pipeline = RehabilitationPipeline(manager, RehabilitationWorkspace(root / "labs"), LessonLedger(root / "lessons.json"))
         staged = pipeline.stage(source, cid, operator_authorized=True)
         wid = staged["workspace"]["workspace_id"]
         inspection = pipeline.inspect(wid, operator_authorized=True)
