@@ -414,6 +414,7 @@ def command_self_test(_: argparse.Namespace) -> int:
             memory=MemoryStore(folder / "memory.json"),
             audit_path=folder / "audit.json",
             registry_path=folder / "agents.json",
+            rehabilitation_path=folder / "rehabilitation.json",
         )
         persisted = next(
             item for item in restarted.list_agents()
