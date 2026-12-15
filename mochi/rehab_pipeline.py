@@ -144,7 +144,12 @@ class RehabilitationPipeline:
             case_id, isolated_workspace_attested=True, tests_passed=bool(report["passed"]),
             evidence=f"Restricted Docker test report {evidence_hash}; candidate {report['candidate_tree_sha256']}.",
             evidence_sha256=evidence_hash, candidate_sha256=report["candidate_tree_sha256"],
-            workspace_id=workspace_id, operator_authorized=True,
+            workspace_id=workspace_id,
+            isolation_basis=("runner=" + str(report.get("runner")) + "; network=" + str(report.get("network"))
+                             + "; candidate_mount=" + str(report.get("candidate_mount"))
+                             + "; container_root=" + str(report.get("container_root"))
+                             + "; capabilities=" + str(report.get("capabilities"))),
+            operator_authorized=True,
         )
         return {"report": report, "evidence_sha256": evidence_hash, "case_artifact": artifact}
 
