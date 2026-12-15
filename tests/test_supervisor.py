@@ -113,11 +113,13 @@ class SupervisorTests(unittest.TestCase):
         )
         self.supervisor.start(host_start_authorized=True)
         adapter.on_disconnect("USB connection lost")
+        deadline = time.monotonic() + 2
         state = self.supervisor.adapters.status("camera-1")
-        self.assertEqual(state["status"], "disconnected")
-        self.assertEqual(state["last_error"], "USB connection lost")
-        recovered = self.supervisor.adapters.recover("camera-1", max_attempts=2)
-        self.assertEqual(recovered["status"], "running")
+        while state["status"] != "running" and time.monotonic() < deadline:
+            time.sleep(0.02)
+            state = self.supervisor.adapters.status("camera-1")
+        self.assertEqual(state["status"], "running")
+        self.assertGreaterEqual(state["restarts"], 1)
 
     def test_failed_adapter_start_does_not_stop_other_services(self) -> None:
         adapter = FakeCameraAdapter(fail_start=True)
