@@ -112,6 +112,34 @@ class ObservationStore:
             raise
         return json.loads(json.dumps(record, ensure_ascii=False))
 
+    def set_interpretation(self, agent_id: str, observation_id: str, interpretation: dict[str, Any]) -> dict[str, Any]:
+        """Attach bounded interpretation metadata without modifying stored media."""
+        if not isinstance(agent_id, str) or not agent_id.strip():
+            raise ValueError("Agent ID is required.")
+        if not isinstance(observation_id, str) or not observation_id.strip():
+            raise ValueError("Observation ID is required.")
+        if not isinstance(interpretation, dict):
+            raise TypeError("Interpretation metadata must be an object.")
+        try:
+            encoded = json.dumps(interpretation, ensure_ascii=False, allow_nan=False)
+        except (TypeError, ValueError) as exc:
+            raise ValueError("Interpretation metadata must contain finite JSON data.") from exc
+        if len(encoded.encode("utf-8")) > 32_000:
+            raise ValueError("Interpretation metadata exceeds the 32 KB limit.")
+        records = self._records()
+        target = next(
+            (item for item in records
+             if item.get("observation_id") == observation_id
+             and item.get("agent_id") == agent_id.strip()
+             and item.get("modality") in {"image", "video_frame"}),
+            None,
+        )
+        if target is None:
+            raise KeyError("Image observation does not exist for this agent.")
+        target["interpretation"] = json.loads(encoded)
+        atomic_json_write(self.path, records)
+        return json.loads(encoded)
+
     def list_for_agent(self, agent_id: str) -> list[dict[str, Any]]:
         if not isinstance(agent_id, str) or not agent_id.strip():
             raise ValueError("Agent ID is required.")
