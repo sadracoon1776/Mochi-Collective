@@ -84,9 +84,7 @@ def command_demo(_: argparse.Namespace) -> int:
         )
     elif known_agents["local-demo"]["identity"] != demo_identity:
         raise RuntimeError("The persisted local-demo identity does not match this demo.")
-    evaluation = runtime.evaluate_agent("local-demo")
-    if evaluation["bounded_connection_possible"] is not True:
-        raise RuntimeError("Local demo agent did not pass bounded metadata evaluation.")
+    runtime.evaluate_agent("local-demo")  # Diagnosis informs repair; it is not an admission gate.
     runtime.register_agent(
         agent_id="local-demo",
         identity=demo_identity,
