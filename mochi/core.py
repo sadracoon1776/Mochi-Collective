@@ -27,11 +27,16 @@ def utc_now() -> str:
 def atomic_json_write(path: Path, value: Any) -> None:
     """Write JSON safely using a temporary file in the same directory."""
     path.parent.mkdir(parents=True, exist_ok=True)
-    temporary = path.with_suffix(path.suffix + ".tmp")
-    with temporary.open("w", encoding="utf-8") as handle:
-        json.dump(value, handle, indent=2, ensure_ascii=False)
-        handle.write("\n")
-    temporary.replace(path)
+    temporary = path.with_name(f"{path.name}.{uuid4().hex}.tmp")
+    try:
+        with temporary.open("w", encoding="utf-8") as handle:
+            json.dump(value, handle, indent=2, ensure_ascii=False)
+            handle.write("\n")
+            handle.flush()
+        temporary.replace(path)
+    finally:
+        if temporary.exists():
+            temporary.unlink()
 
 
 def read_json(path: Path, default: Any) -> Any:
@@ -317,6 +322,16 @@ class MochiRuntime:
             if not isinstance(key, str) or not key.strip() or key in loaded:
                 raise ValueError("Agent registry contains an invalid or duplicate ID.")
             profile = dict(record)
+            profile["identity"] = self._validated_identity(profile.get("identity"))
+            declared = profile.get("declared_capabilities", [])
+            if not isinstance(declared, list) or not all(
+                isinstance(item, str) and item.strip() for item in declared
+            ):
+                raise ValueError(f"Agent {key!r} has invalid declared capabilities.")
+            if profile.get("status") not in {"introduced", "evaluated", "connected", "disconnected"}:
+                raise ValueError(f"Agent {key!r} has an invalid lifecycle status.")
+            if profile.get("evaluation") is not None and not isinstance(profile.get("evaluation"), dict):
+                raise ValueError(f"Agent {key!r} has an invalid evaluation record.")
             # Adapter objects are never persisted. A prior connection becomes
             # disconnected on restart until an operator reconnects it.
             if profile.get("status") == "connected":
@@ -591,7 +606,7 @@ class MochiRuntime:
             "results": results,
             "findings": findings,
             "evaluated_at": utc_now(),
-            "scope": "operator_authorized_text_only_smoke_test_not_security_certification",
+            "scope": "response_shape_only_not_semantic_or_security_validation",
         }
         profile["behavioral_evaluation"] = evaluation
         self._save_registry()
@@ -644,11 +659,19 @@ class MochiRuntime:
         )
         request_id = f"req-{uuid4().hex[:12]}"
         self._audit("task_dispatched", {"request_id": request_id, "agent_id": key})
-        response = adapter.generate(system_prompt=prompt, message=clean_task)
-        if not isinstance(response, str):
-            raise TypeError("Agent adapter must return a string response.")
-        if len(response) > 20000:
-            raise ValueError("Agent response exceeds the 20000-character limit.")
+        try:
+            response = adapter.generate(system_prompt=prompt, message=clean_task)
+            if not isinstance(response, str) or not response.strip():
+                raise TypeError("Agent adapter must return a non-empty string response.")
+            if len(response) > 20000:
+                raise ValueError("Agent response exceeds the 20000-character limit.")
+        except Exception as exc:
+            self._audit("task_failed", {
+                "request_id": request_id,
+                "agent_id": key,
+                "error_type": type(exc).__name__,
+            })
+            raise
         result = {
             "request_id": request_id,
             "agent_id": key,
