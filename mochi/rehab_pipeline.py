@@ -47,47 +47,60 @@ class RehabilitationPipeline:
                 accepted_by_source.setdefault(str(lesson.get("source", "")), []).append(lesson)
         aggregates: dict[tuple[str, str], dict[str, Any]] = {}
         for case in cases:
-            artifacts = case.get("artifacts", [])
-            payloads = [item.get("payload", {}) for item in artifacts if isinstance(item, dict)]
-            recovered = [item for item in payloads if item.get("workspace_id") and item.get("candidate_sha256") and any(
-                a.get("artifact_type") == "reintegrated" and a.get("payload", {}).get("candidate_sha256") == item.get("candidate_sha256")
-                for a in artifacts if isinstance(a, dict))]
-            if not recovered:
+            artifacts = [item for item in case.get("artifacts", []) if isinstance(item, dict)]
+            typed = [(item.get("artifact_type"), item.get("payload", {})) for item in artifacts]
+            reintegrated = [payload for kind, payload in typed if kind == "reintegrated"]
+            if not reintegrated:
                 continue
             source = f"rehabilitation:{case.get('agent_id', '')}"
             lessons = accepted_by_source.get(source, [])
-            hashes = {item.get("candidate_sha256") for item in recovered}
-            linked = [lesson for lesson in lessons if any(f"candidate_sha256={value}" in str(lesson.get("evidence", "")) for value in hashes)]
+            recovered_hashes = {
+                str(payload.get("candidate_sha256"))
+                for payload in reintegrated if payload.get("candidate_sha256")
+            }
+            linked = [
+                lesson for lesson in lessons
+                if any(f"candidate_sha256={value}" in str(lesson.get("evidence", ""))
+                       for value in recovered_hashes)
+            ]
             if not linked:
                 continue
-            findings = [finding for artifact in artifacts if isinstance(artifact, dict)
-                        and artifact.get("artifact_type") == "static_inspection"
-                        for finding in artifact.get("payload", {}).get("findings", [])]
-            proposals = [artifact.get("payload", {}) for artifact in artifacts if isinstance(artifact, dict)
-                         and artifact.get("artifact_type") == "repair_proposed"]
-            failed = any(artifact.get("artifact_type") == "restricted_test_evidence"
-                         and not artifact.get("payload", {}).get("passed")
-                         for artifact in artifacts if isinstance(artifact, dict))
+            findings = [
+                finding for kind, payload in typed if kind == "static_inspection"
+                for finding in payload.get("findings", [])
+            ]
+            proposals = [payload for kind, payload in typed if kind == "repair_proposed"]
+            failed = any(kind == "restricted_test_evidence" and payload.get("passed") is False
+                         for kind, payload in typed)
             for proposal in proposals:
                 for finding in [item for item in findings if item.get("path") == proposal.get("path")]:
                     signal = str(finding.get("signal", "unknown"))
                     context = str(finding.get("detail") or "reviewed targeted repair")
                     key = (signal, context)
-                    item = aggregates.setdefault(key, {"signal": signal, "repair_context": context, "successful_recoveries": 0, "failed_validation_cases": 0, "lesson_ids": set(), "case_ids": set(), "hashes": set()})
+                    item = aggregates.setdefault(key, {
+                        "signal": signal, "repair_context": context,
+                        "successful_recoveries": 0, "failed_validation_cases": 0,
+                        "lesson_ids": set(), "case_ids": set(), "hashes": set(),
+                    })
                     item["successful_recoveries"] += 1
                     item["failed_validation_cases"] += int(failed)
                     item["lesson_ids"].update(x.get("lesson_id") for x in linked if x.get("lesson_id"))
-                    if case.get("case_id"): item["case_ids"].add(case["case_id"])
-                    item["hashes"].update(x for x in hashes if x)
+                    if case.get("case_id"):
+                        item["case_ids"].add(case["case_id"])
+                    item["hashes"].update(recovered_hashes)
         result = []
         for item in aggregates.values():
             count = item["successful_recoveries"]
-            result.append({"signal": item["signal"], "repair_context": item["repair_context"],
-                "successful_recoveries": count, "failed_validation_cases": item["failed_validation_cases"],
+            result.append({
+                "signal": item["signal"], "repair_context": item["repair_context"],
+                "successful_recoveries": count,
+                "failed_validation_cases": item["failed_validation_cases"],
                 "confidence": "low" if count < 3 else ("moderate" if count < 8 else "strong"),
-                "accepted_lesson_ids": sorted(item["lesson_ids"]), "case_ids": sorted(item["case_ids"]),
+                "accepted_lesson_ids": sorted(item["lesson_ids"]),
+                "case_ids": sorted(item["case_ids"]),
                 "candidate_hashes": sorted(item["hashes"]),
-                "interpretation": "Historical association, not proof that this strategy caused recovery or will work again."})
+                "interpretation": "Historical association, not proof that this strategy caused recovery or will work again.",
+            })
         return sorted(result, key=lambda x: (-x["successful_recoveries"], x["signal"]))
 
     def build_strategy_report(self, *, operator_authorized: bool, workspace_id: str | None = None) -> dict[str, Any]:
