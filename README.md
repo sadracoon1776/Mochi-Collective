@@ -84,7 +84,8 @@ This repository is the canonical source of truth for the MOCHI framework. GitHub
 - **Tamper-evident audit chains:** runtime and rehabilitation events are hash-linked; detected ledger tampering blocks subsequent writes. These chains are not digital signatures or remote backups.
 - **Evidence-led rehabilitation cases:** persistent agent cases track observations, heuristic risk signals, preserved identity snapshots, proposed repairs, validation evidence, and reintegration decisions.
 - **Managed rehabilitation workspaces:** `mochi/rehab_workspace.py` creates separate preserved-original and editable-candidate copies, excludes common secret files, rejects symlinks and path traversal, statically inspects Python ASTs without importing code, records targeted file replacements, and produces original-versus-candidate diffs.
-- **Restricted candidate testing:** an explicitly authorized Docker test attempt uses a disposable container with networking disabled, read-only root and source mount, dropped capabilities, no-new-privileges, resource limits, and a timeout. Test output remains untrusted evidence; container isolation is defense in depth, not a perfect boundary.
+- **Restricted candidate testing:** an explicitly authorized Docker test attempt uses a disposable container with networking disabled, read-only root and source mount, dropped capabilities, no-new-privileges, private IPC, process/file limits, memory/CPU limits, and a timeout. Candidate hashes are checked before and after execution. Test output remains untrusted evidence; container isolation is defense in depth, not a perfect boundary.
+- **Case-linked rehabilitation pipeline:** `mochi/rehab_pipeline.py` attaches workspace snapshots, static findings, repair proposals, approvals, and restricted test evidence to the rehabilitation case ledger. Workspace events are hash chained. Repaired candidates require explicit approval before tests; reintegration requires a passing test report whose evidence digest and candidate-tree hash match the current workspace and case record.
 - **Read-only source ingestion:** `mochi/ingestion.py` fetches bounded public HTTPS text pages, strips active HTML content, hashes extracted text, deduplicates exact repeats, and retains page revisions and source provenance. Imported content remains untrusted.
 - **Bounded batch ingestion:** a UTF-8 manifest can list up to 50 public source URLs; scans run sequentially, duplicate manifest entries are skipped, and an individual fetch failure does not stop later sources.
 - **Operator-configured monitoring:** `sources.txt` is an intentionally empty source registry. `.github/workflows/source-monitor.yml` supports manual runs and a weekly schedule; it scans only URLs explicitly added to that registry and publishes a metadata-only report artifact for 14 days.
@@ -139,6 +140,7 @@ python run.py demo
 python -m mochi.rehabilitation self-test
 python -m mochi.rehabilitation list
 python -m mochi.rehab_workspace self-test
+python -m mochi.rehab_pipeline self-test
 python -m mochi.rehab_workspace stage --source ./agent-source --case-id CASE_ID --operator-authorized
 python -m mochi.rehab_workspace inspect --workspace-id WORKSPACE_ID
 python -m mochi.rehab_workspace edit --workspace-id WORKSPACE_ID --file agent.py --text-file repaired-agent.py --description "Remove unsafe process launch" --operator-authorized
@@ -185,3 +187,21 @@ Run `python -m mochi.ingestion batch sources.txt`. Add `--case-id CASE_ID` to at
 ### Scheduled source monitoring
 
 The committed `sources.txt` registry is intentionally empty. Add only public HTTPS URLs that the operator has explicitly selected and is authorized to access. The GitHub Actions workflow can be started manually or runs weekly; it scans at most 50 entries and publishes a metadata-only report artifact (no fetched page text) with a 14-day retention period. A scheduled run with an empty registry safely does nothing. This workflow does not commit the local knowledge ledger or promote fetched material into accepted collective knowledge.
+
+
+### Case-linked rehabilitation pipeline
+
+The higher-level pipeline keeps the case ledger and working copy synchronized. A case must first be moved into the `rehabilitation` state by an authorized operator. The pipeline then stages the source, attaches inspection findings, records repair proposals and approvals, enters validation, stores the test evidence digest, and checks the exact candidate hash before reintegration.
+
+Use `python -m mochi.rehab_pipeline --help` for command options. Typical sequence:
+
+```bash
+python -m mochi.rehab_pipeline stage --source ./agent-source --case-id CASE_ID --operator-authorized
+python -m mochi.rehab_pipeline inspect --workspace-id WORKSPACE_ID --operator-authorized
+python -m mochi.rehab_pipeline propose --workspace-id WORKSPACE_ID --file agent.py --text-file repaired-agent.py --description "Targeted repair" --operator-authorized
+python -m mochi.rehab_pipeline approve --workspace-id WORKSPACE_ID --repair-id REPAIR_ID --reason "Reviewed diff and approved" --operator-authorized
+python -m mochi.rehab_pipeline validate --workspace-id WORKSPACE_ID --operator-authorized
+python -m mochi.rehab_pipeline reintegrate --workspace-id WORKSPACE_ID --evidence "Reviewed matching test report and candidate hash" --operator-authorized
+```
+
+A failed or unavailable Docker run is recorded as failed validation, not as a pass. The operator can return the case to rehabilitation for another repair. The pipeline records evidence; it does not automatically copy candidate code into a live agent or grant external permissions.
