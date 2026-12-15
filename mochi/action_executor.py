@@ -189,6 +189,12 @@ class BoundedActionExecutor:
             except (KeyError, TypeError, ValueError):
                 self._reject(proposal_id, approval_id, "Execution approval has an invalid expiry.")
 
+            # Reserve space for both the started record and one terminal record
+            # before consuming the one-shot approval.
+            audit_records = read_json(self.audit_path, [])
+            if not isinstance(audit_records, list) or len(audit_records) + 2 > MAX_AUDIT_RECORDS:
+                raise ValueError("Execution audit store is invalid or full; rotate it before executing.")
+
             # Consume before performing the operation. A crash cannot make the
             # same approval reusable; interrupted executions require new review.
             approval["status"] = "consumed"
