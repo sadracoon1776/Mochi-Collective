@@ -311,7 +311,8 @@ class RehabilitationWorkspace:
                     or validation.get("error") != details.get("error")
                     or validation.get("approved_repair_ids") != details.get("approved_repair_ids")):
                 raise ValueError("Workspace validation report differs from its audit history.")
-        if digest_event is not None:
+        if (digest_event is not None and validation_event is not None
+                and digest_event.get("sequence", 0) > validation_event.get("sequence", 0)):
             if validation is None or validation.get("evidence_sha256") != digest_event["details"].get("evidence_sha256"):
                 raise ValueError("Workspace evidence digest differs from its audit history.")
             summary = {key: value for key, value in validation.items()
