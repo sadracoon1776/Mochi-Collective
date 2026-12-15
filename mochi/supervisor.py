@@ -36,6 +36,7 @@ class AdapterSupervisor:
         self._lock = threading.RLock()
         self._adapters: dict[str, dict[str, Any]] = {}
         self._stopping = threading.Event()
+        self._recovering: set[str] = set()
 
     def register(
         self,
@@ -102,6 +103,24 @@ class AdapterSupervisor:
                 return
             entry["status"] = "disconnected"
             entry["last_error"] = str(reason)[:500]
+            if self._stopping.is_set() or adapter_id in self._recovering:
+                return
+            self._recovering.add(adapter_id)
+        worker = threading.Thread(
+            target=self._automatic_recovery,
+            args=(adapter_id,),
+            name=f"mochi-recovery-{adapter_id}",
+            daemon=True,
+        )
+        worker.start()
+
+    def _automatic_recovery(self, adapter_id: str) -> None:
+        try:
+            if not self._stopping.is_set():
+                self.recover(adapter_id, max_attempts=3)
+        finally:
+            with self._lock:
+                self._recovering.discard(adapter_id)
 
     def start(self, adapter_id: str) -> dict[str, Any]:
         with self._lock:
@@ -145,6 +164,8 @@ class AdapterSupervisor:
             raise ValueError("Recovery attempts must be between 1 and 5.")
         last: dict[str, Any] | None = None
         for attempt in range(max_attempts):
+            if self._stopping.is_set():
+                return self.status(adapter_id)
             with self._lock:
                 entry = self._adapters.get(adapter_id)
                 if entry is None:
