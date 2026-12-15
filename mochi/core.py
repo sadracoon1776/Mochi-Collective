@@ -1190,7 +1190,14 @@ class MochiRuntime:
         if self._adapters.get(key) is not adapter:
             raise PermissionError("Objective access requires the registered adapter instance.")
         from .objectives import AgentObjectiveAccess
-        return AgentObjectiveAccess(self.objectives, key)
+        return AgentObjectiveAccess(
+            self.objectives,
+            key,
+            validator=lambda: (
+                self._agents.get(key, {}).get("status") == "connected"
+                and self._adapters.get(key) is adapter
+            ),
+        )
 
     def list_agents(self) -> list[dict[str, Any]]:
         return [json.loads(json.dumps(item)) for item in self._agents.values()]
@@ -1230,12 +1237,25 @@ class MochiRuntime:
         prompt = self.personality.build_prompt(
             identity=profile["identity"],
             accepted_lessons=accepted,
-            task_context="Respond to the bounded text task. Do not assume tool access.",
+            task_context=(
+                "Respond to the bounded text task. You may use only the objective tools explicitly supplied to you."
+                if callable(getattr(adapter, "generate_with_tools", None))
+                else "Respond to the bounded text task. Do not assume tool access."
+            ),
         )
         request_id = f"req-{uuid4().hex[:12]}"
         self._audit("task_dispatched", {"request_id": request_id, "agent_id": key})
         try:
-            response = adapter.generate(system_prompt=prompt, message=clean_task)
+            tool_method = getattr(adapter, "generate_with_tools", None)
+            if callable(tool_method):
+                objective_tools = self.objective_access(key, adapter=adapter)
+                response = tool_method(
+                    system_prompt=prompt,
+                    message=clean_task,
+                    objective_tools=objective_tools,
+                )
+            else:
+                response = adapter.generate(system_prompt=prompt, message=clean_task)
             if not isinstance(response, str) or not response.strip():
                 raise TypeError("Agent adapter must return a non-empty string response.")
             if len(response) > 20000:
