@@ -19,6 +19,7 @@ def build_private_state_snapshot(
     agent_id: str,
     generation: int,
     proposal_store: Any | None = None,
+    quarantine_store: Any | None = None,
 ) -> dict[str, Any]:
     """Build a bounded snapshot for one agent; all restored content is untrusted.
 
@@ -54,6 +55,16 @@ def build_private_state_snapshot(
         })
 
     pending_proposals = proposal_store.export_pending_proposals() if proposal_store is not None else []
+    if quarantine_store is not None:
+        pending_proposals.extend(quarantine_store.export_pending_proposals(agent_id=owner))
+    unique_proposals = {}
+    for proposal in pending_proposals:
+        identity = (proposal["proposed_by"], proposal["proposal_id"])
+        existing = unique_proposals.get(identity)
+        if existing is not None and existing != proposal:
+            raise ValueError("Conflicting pending proposal records cannot be snapshotted.")
+        unique_proposals[identity] = proposal
+    pending_proposals = list(unique_proposals.values())
 
     objectives = []
     current = objective_store.current(owner)
