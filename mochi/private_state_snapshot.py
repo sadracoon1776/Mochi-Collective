@@ -18,6 +18,7 @@ def build_private_state_snapshot(
     objective_store: Any,
     agent_id: str,
     generation: int,
+    proposal_store: Any | None = None,
 ) -> dict[str, Any]:
     """Build a bounded snapshot for one agent; all restored content is untrusted.
 
@@ -52,6 +53,8 @@ def build_private_state_snapshot(
             "status": "accepted",
         })
 
+    pending_proposals = proposal_store.export_pending_proposals() if proposal_store is not None else []
+
     objectives = []
     current = objective_store.current(owner)
     if current is not None:
@@ -70,4 +73,5 @@ def build_private_state_snapshot(
         "memories": memories,
         "lessons": lessons,
         "objectives": objectives,
+        "pending_proposals": pending_proposals,
     })
