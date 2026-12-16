@@ -1,40 +1,32 @@
-"""Ed25519-authenticated, narrowly scoped quarantine approval gateway.
-
-A valid approval can only copy a quarantined lesson into the existing
-pending-review ledger. It cannot accept a lesson, activate an objective,
-change identity, or grant permissions.
-"""
+"""Ed25519-authenticated, narrowly scoped quarantine approval gateway."""
 from __future__ import annotations
 
 import base64
 import binascii
+import hashlib
 import json
 from datetime import datetime, timedelta, timezone
-from pathlib import Path
 from typing import Any
 
 from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 
-from .core import atomic_json_write, read_json
 from .private_state_quarantine import PrivateStateQuarantine
+from .transactional_approval_store import TransactionalApprovalStore
 
 ACTION = "quarantine.lesson.stage_for_review"
 MAX_CLOCK_SKEW = timedelta(minutes=5)
-MAX_NONCES = 10000
 
 
 def canonical_approval_payload(payload: dict[str, Any]) -> bytes:
     """Return canonical bytes to sign; payload must contain only documented fields."""
     required = {
         "reviewer_id", "quarantine_id", "action", "nonce",
-        "issued_at", "expires_at", "note",
+        "issued_at", "expires_at", "note", "candidate_sha256",
     }
     if not isinstance(payload, dict) or set(payload) != required:
         raise ValueError("Approval payload has an invalid shape.")
-    return json.dumps(
-        payload, ensure_ascii=False, sort_keys=True, separators=(",", ":")
-    ).encode("utf-8")
+    return json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
 
 
 def _decode_b64(value: str, *, expected_length: int) -> bytes:
@@ -50,24 +42,20 @@ def _decode_b64(value: str, *, expected_length: int) -> bytes:
 
 
 class PrivateStateApprovalGateway:
-    """Verify signed operator approvals and stage eligible lessons for review."""
+    """Verify signed approvals and atomically stage lessons for human review."""
 
     def __init__(
         self,
         *,
         quarantine: PrivateStateQuarantine,
-        lesson_ledger: Any,
+        approval_store: TransactionalApprovalStore,
         reviewer_public_keys: dict[str, str],
         reviewer_permissions: dict[str, list[str]],
-        nonce_path: Path,
     ) -> None:
         self.quarantine = quarantine
-        self.lesson_ledger = lesson_ledger
+        self.approval_store = approval_store
         self.reviewer_public_keys = dict(reviewer_public_keys)
-        self.reviewer_permissions = {
-            key: list(value) for key, value in reviewer_permissions.items()
-        }
-        self.nonce_path = nonce_path
+        self.reviewer_permissions = {key: list(value) for key, value in reviewer_permissions.items()}
 
     def _verify(self, payload: dict[str, Any], signature: str, now: datetime) -> str:
         canonical = canonical_approval_payload(payload)
@@ -88,13 +76,18 @@ class PrivateStateApprovalGateway:
         except (InvalidSignature, ValueError) as exc:
             raise PermissionError("Approval signature verification failed.") from exc
 
-        if not isinstance(payload["quarantine_id"], str) or not payload["quarantine_id"].strip() or len(payload["quarantine_id"]) > 256:
+        quarantine_id = payload["quarantine_id"]
+        if not isinstance(quarantine_id, str) or not quarantine_id.strip() or len(quarantine_id) > 256:
             raise ValueError("Approval quarantine ID is invalid.")
         nonce = payload["nonce"]
         if not isinstance(nonce, str) or len(nonce) < 16 or len(nonce) > 128:
             raise ValueError("Approval nonce is invalid.")
-        if not isinstance(payload["note"], str) or len(payload["note"]) > 4000:
+        note = payload["note"]
+        if not isinstance(note, str) or len(note) > 4000:
             raise ValueError("Approval note is invalid.")
+        digest = payload["candidate_sha256"]
+        if not isinstance(digest, str) or len(digest) != 64 or any(ch not in "0123456789abcdef" for ch in digest):
+            raise ValueError("Approval candidate hash is invalid.")
         try:
             issued = datetime.fromisoformat(payload["issued_at"].replace("Z", "+00:00"))
             expires = datetime.fromisoformat(payload["expires_at"].replace("Z", "+00:00"))
@@ -115,21 +108,12 @@ class PrivateStateApprovalGateway:
         *,
         now: datetime | None = None,
     ) -> dict[str, Any]:
-        """Authenticate operator approval; stage a lesson as pending_review only."""
+        """Authenticate approval; atomically consume it and stage a pending lesson."""
         current = now or datetime.now(timezone.utc)
         if current.tzinfo is None:
             raise ValueError("Current time must include a timezone.")
         nonce = self._verify(payload, signature, current)
-        used = read_json(self.nonce_path, [])
-        if not isinstance(used, list) or len(used) > MAX_NONCES:
-            raise ValueError("Approval replay store is invalid or full.")
-        if nonce in used:
-            raise PermissionError("Approval has already been used.")
-
-        matches = [
-            item for item in self.quarantine.list()
-            if item.get("quarantine_id") == payload["quarantine_id"]
-        ]
+        matches = [item for item in self.quarantine.list() if item.get("quarantine_id") == payload["quarantine_id"]]
         if len(matches) != 1:
             raise KeyError("Quarantined candidate was not found uniquely.")
         candidate = matches[0]
@@ -137,28 +121,17 @@ class PrivateStateApprovalGateway:
             raise PermissionError("Only quarantined lessons can be staged.")
         if candidate.get("status") != "untrusted_quarantined" or candidate.get("trust") != "untrusted":
             raise PermissionError("Candidate is not eligible for review staging.")
+        candidate_hash = hashlib.sha256(candidate["content"].encode("utf-8")).hexdigest()
+        if payload["candidate_sha256"] != candidate_hash:
+            raise PermissionError("Approval does not match the quarantined lesson content.")
 
-        source = f"private_state_quarantine:{candidate['quarantine_id']}"
-        existing = self.lesson_ledger.list()
-        if any(item.get("source") == source for item in existing):
-            raise ValueError("This quarantined lesson has already been staged.")
-
-        staged = self.lesson_ledger.record(
-            candidate["content"],
-            category="restored_private_state",
-            source=source,
-            evidence=(
-                f"Authenticated reviewer {payload['reviewer_id']} authorized staging; "
-                f"note: {payload['note']}"
-            ),
+        staged = self.approval_store.stage_once(
+            nonce=nonce,
+            reviewer_id=payload["reviewer_id"],
+            quarantine_id=candidate["quarantine_id"],
+            lesson=candidate["content"],
+            evidence=f"Authenticated reviewer {payload['reviewer_id']} authorized staging; note: {payload['note']}",
         )
-        if staged.get("status") != "pending_review":
-            raise RuntimeError("Lesson ledger did not preserve pending-review status.")
-
-        used.append(nonce)
-        if len(used) > MAX_NONCES:
-            raise ValueError("Approval replay store record limit exceeded.")
-        atomic_json_write(self.nonce_path, used)
         return {
             "lesson_id": staged["lesson_id"],
             "status": "pending_review",
