@@ -18,7 +18,7 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 from .private_state_approval import ACTION, _decode_b64
 
 REGISTRY_VERSION = 1
-ALLOWED_PERMISSIONS = frozenset({ACTION})
+ALLOWED_PERMISSIONS = frozenset({ACTION, "quarantine.lesson.accept", "quarantine.lesson.reject"})
 MAX_OPERATORS = 1000
 
 
