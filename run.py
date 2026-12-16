@@ -26,6 +26,7 @@ from mochi.core import (
 )
 from mochi.autonomy import AutonomousAgent
 from mochi.model_provider import ModelProviderError, OpenAICompatibleAdapter
+from mochi.transactional_approval_store import TransactionalApprovalStore
 from mochi.rehabilitation import RehabilitationManager
 from mochi.supervisor import MochiSupervisor
 
@@ -57,6 +58,7 @@ def build_runtime(data_dir: Path | None = None) -> MochiRuntime:
         registry_path=folder / "agents.json",
         rehabilitation_path=folder / "rehabilitation.json",
         objective_path=folder / "objectives.json",
+        approved_lesson_store=TransactionalApprovalStore(folder / "approved_lessons.sqlite3"),
     )
 
 
