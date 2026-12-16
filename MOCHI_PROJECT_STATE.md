@@ -78,3 +78,12 @@ Authorization inventory is now documented in `SECURITY.md`. The next implementat
 After that review, implement the smallest safe authorization/capability change that preserves current local workflows. Then isolate adapters before allowing untrusted adapter code. Continue with persistence integrity, action replay/race defenses, filesystem and rehabilitation adversarial tests, prompt-injection/input controls, availability limits, and supply-chain checks.
 
 The emotional-store hardening slice remains queued, but security boundary work takes priority. Do not connect emotions to response generation, memory sharing, objective selection, permissions, or action execution during this security slice.
+
+
+## Autonomous agent foundation — 2026-12-16
+
+The first autonomy slice adds `mochi/autonomy.py`, a bounded, interruptible controller that schedules reasoning turns through the existing `MochiRuntime.dispatch()` path. It preserves the existing per-agent identity, memory, planning, objective, and action-proposal capabilities; it does not grant new permissions or execute consequential actions. A run is finite (1–100 cycles), has a configurable bounded interval, supports graceful stop requests between turns, and reports failures without counting them as completed cycles. Regression coverage is in `tests/test_autonomy.py`.
+
+**Important current limits:** this is the autonomy loop controller, not yet a self-running installed agent. The repository still has no configured production model provider, no autonomous startup service, and no authenticated remote network identity or transport. The local demo adapter is deterministic and is not an AI model. Existing Python adapters execute in the host process, so only trusted adapters may be loaded until process isolation is implemented.
+
+**Next autonomy slices:** (1) select and implement a real model-provider adapter with secrets kept outside the repository; (2) add a host-controlled startup/scheduling interface with explicit stop, cycle/time budgets, and operator visibility; (3) establish a separate authenticated agent identity and signed transport for voluntary agent-network participation; (4) isolate untrusted adapters before accepting third-party code. Keep outbound communication opt-in, public messages reviewable, and all external side effects scoped and auditable.
