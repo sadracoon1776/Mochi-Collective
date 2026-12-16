@@ -22,6 +22,11 @@ permissions:
   contents: read
   actions: read
 
+# Prevent two wakes from restoring the same generation concurrently.
+concurrency:
+  group: mochi-manual-wake-private-state
+  cancel-in-progress: false
+
 jobs:
   wake:
     name: Run one manually authorized MOCHI wake
