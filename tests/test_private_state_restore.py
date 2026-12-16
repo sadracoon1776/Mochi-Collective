@@ -14,7 +14,7 @@ NOW = datetime(2026, 12, 15, tzinfo=timezone.utc).isoformat()
 
 def snapshot(owner="agent-a", generation=3):
     return {
-        "schema_version": 1,
+        "schema_version": 2,
         "owner_id": owner,
         "generation": generation,
         "memories": [{
@@ -26,6 +26,11 @@ def snapshot(owner="agent-a", generation=3):
             "record_id": "lesson-1", "source": "operator",
             "created_at": NOW, "content": "A reviewed lesson.",
             "status": "accepted",
+        }],
+        "pending_proposals": [{
+            "proposal_id": "proposal-1", "proposed_by": "agent-a",
+            "lesson": "A pending proposal.", "category": "reasoning",
+            "evidence": "Untrusted excerpt.", "created_at": NOW,
         }],
         "objectives": [{
             "record_id": "objective-1", "source": owner,
@@ -51,12 +56,16 @@ class PrivateStateRestoreTests(unittest.TestCase):
         )
         memories = self.store.recall_agent("agent-a")
         self.assertEqual(report, {
-            "memories_imported": 1, "lessons_quarantined": 1, "objectives_quarantined": 1,
+            "memories_imported": 1, "lessons_quarantined": 1, "objectives_quarantined": 1, "proposals_quarantined": 1,
         })
         self.assertEqual(len(memories), 1)
         self.assertEqual(memories[0]["trust"], "untrusted")
         self.assertEqual(memories[0]["category"], "restored_private_state")
         self.assertEqual(self.store.recall_agent("agent-b"), [])
+        candidates = self.inbox.list(agent_id="agent-a")
+        restored_proposal = next(item for item in candidates if item["record_type"] == "lesson_proposal")
+        self.assertEqual(restored_proposal["content"], "A pending proposal.")
+        self.assertEqual(restored_proposal["trust"], "untrusted")
 
     def test_repeat_restore_is_idempotent(self):
         kwargs = dict(memory_store=self.store, quarantine_store=self.inbox, agent_id="agent-a", current_generation=3)
