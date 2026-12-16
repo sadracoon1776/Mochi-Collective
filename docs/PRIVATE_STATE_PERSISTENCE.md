@@ -1,6 +1,6 @@
 # MOCHI Private State Persistence Design
 
-**Status:** Encrypted codec, owner-bound snapshot serializer, untrusted-memory restore, and lesson/objective quarantine implemented; artifact transport is not implemented.
+**Status:** Encrypted codec, owner-bound snapshot serializer, untrusted-memory restore, lesson/objective quarantine, and non-authoritative evidence review implemented; artifact transport is not implemented.
 **Reviewed:** 2026-12-15
 
 ## Purpose
@@ -88,6 +88,13 @@ Artifact retention and availability are not a backup guarantee. If no valid arti
 8. Host removes plaintext temporary files regardless of success or failure.
 
 A failed save must not cause a false success message. A failed restore must not silently load partial or unvalidated records.
+
+
+## Quarantine candidate review
+
+Quarantined lessons and objectives can be assessed with the read-only `mochi.private_state_review.review_quarantined_record` function. The caller supplies bounded evidence items with a source, summary, and a support/contradict stance. The function returns one of four recommendations: `keep_candidate`, `reject_candidate`, `conflicting_evidence`, or `needs_more_evidence`.
+
+This is triage, not verification or authorization. The function does not independently verify evidence sources, does not write to the quarantine inbox, and cannot accept a lesson or activate an objective. Candidate status remains `untrusted_quarantined`; candidate trust remains `untrusted`. A human or separately authorized host workflow must decide any later action. Never treat a review recommendation as proof that a claim is true.
 
 ## Required tests before enabling persistence
 
