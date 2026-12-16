@@ -70,11 +70,25 @@ class TransactionalLessonLearningTests(unittest.TestCase):
         self.assertNotIn("candidate-rejected verified lesson", prompt)
         self.assertNotIn("Pending lesson", prompt)
 
-    def test_legacy_accepted_lessons_remain_compatible(self):
+    def test_legacy_boolean_approvals_are_not_injected_into_prompts(self):
         legacy = self.legacy.record("Legacy approved guidance.")
         self.legacy.review(legacy["lesson_id"], accept=True, operator_authorized=True)
         lessons = self.runtime._accepted_lessons_for_prompt()
-        self.assertTrue(any(item["lesson_id"] == legacy["lesson_id"] for item in lessons))
+        self.assertFalse(any(item["lesson_id"] == legacy["lesson_id"] for item in lessons))
+
+    def test_runtime_without_authenticated_store_loads_no_legacy_lessons(self):
+        runtime = MochiRuntime(
+            lessons=self.legacy,
+            memory=MemoryStore(Path(self.temp.name) / "memory-no-store.json"),
+            audit_path=Path(self.temp.name) / "audit-no-store.json",
+            registry_path=Path(self.temp.name) / "agents-no-store.json",
+            rehabilitation_path=Path(self.temp.name) / "rehab-no-store.json",
+            objective_path=Path(self.temp.name) / "objectives-no-store.json",
+            workspace_path=Path(self.temp.name) / "workspaces-no-store.json",
+            action_proposal_path=Path(self.temp.name) / "actions-no-store.json",
+            internal_state_path=Path(self.temp.name) / "internal-no-store.json",
+        )
+        self.assertEqual(runtime._accepted_lessons_for_prompt(), [])
 
 
 if __name__ == "__main__":
