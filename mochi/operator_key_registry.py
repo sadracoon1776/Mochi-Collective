@@ -51,7 +51,7 @@ class OperatorKeyRegistry:
         except (InvalidSignature, ValueError) as exc:
             raise PermissionError("Operator registry signature verification failed.") from exc
 
-        if payload["version"] != REGISTRY_VERSION:
+        if isinstance(payload["version"], bool) or payload["version"] != REGISTRY_VERSION:
             raise ValueError("Unsupported operator registry version.")
         revision = payload["revision"]
         if isinstance(revision, bool) or not isinstance(revision, int) or revision <= self.minimum_revision:
@@ -84,7 +84,9 @@ class OperatorKeyRegistry:
             grants = entry["permissions"]
             if status not in {"active", "revoked"}:
                 raise ValueError("Operator registry status is invalid.")
-            if not isinstance(grants, list) or len(grants) != len(set(grants)):
+            if not isinstance(grants, list) or any(not isinstance(item, str) for item in grants):
+                raise ValueError("Operator permissions must be a list of strings.")
+            if len(grants) != len(set(grants)):
                 raise ValueError("Operator permissions must be a unique list.")
             if any(item not in ALLOWED_PERMISSIONS for item in grants):
                 raise ValueError("Operator registry contains an unsupported permission.")
