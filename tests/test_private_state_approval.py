@@ -23,8 +23,10 @@ class PrivateStateApprovalTests(unittest.TestCase):
         self.quarantine = PrivateStateQuarantine(root / "quarantine.json")
         self.approval_store = TransactionalApprovalStore(root / "approvals.sqlite3")
         self.quarantine.stage_snapshot_records({
-            "schema_version": 1, "owner_id": "agent-a", "generation": 1,
+            "schema_version": 2, "owner_id": "agent-a", "generation": 1,
             "memories": [],
+            "pending_proposals": [],
+        "pending_proposals": [],
             "lessons": [{
                 "record_id": "lesson-1", "source": "agent-a",
                 "created_at": "2026-12-15T00:00:00+00:00",
