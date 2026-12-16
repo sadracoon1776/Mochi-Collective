@@ -156,6 +156,8 @@ The signed approval payload includes the SHA-256 digest of the exact quarantined
 Until these steps are complete, MOCHI remains stateless between GitHub wakes.
 
 
+## Agent-authored lesson proposals
+
 ## Runtime proposal capture
 
 During dispatch, the prompt invites an agent to optionally append one structured `<mochi_lesson_proposal>` JSON block containing only `lesson` and `category`. The host extracts exactly one valid block and submits it to the configured transactional proposal store using the dispatch request ID as the idempotency key. The block is removed from the user-facing response. Missing, malformed, multiple, or duplicate suggestions do not fail the task; they are not accepted as learning.
