@@ -5,7 +5,8 @@ from pathlib import Path
 from datetime import datetime, timezone
 
 from mochi.core import MemoryStore
-from mochi.private_state_restore import restore_private_state_snapshot\nfrom mochi.private_state_quarantine import PrivateStateQuarantine
+from mochi.private_state_restore import restore_private_state_snapshot
+from mochi.private_state_quarantine import PrivateStateQuarantine
 
 
 NOW = datetime(2026, 12, 15, tzinfo=timezone.utc).isoformat()
@@ -37,7 +38,8 @@ def snapshot(owner="agent-a", generation=3):
 class PrivateStateRestoreTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
-        self.store = MemoryStore(Path(self.temp.name) / "memory.json")\n        self.inbox = PrivateStateQuarantine(Path(self.temp.name) / "inbox.json")
+        self.store = MemoryStore(Path(self.temp.name) / "memory.json")
+        self.inbox = PrivateStateQuarantine(Path(self.temp.name) / "inbox.json")
 
     def tearDown(self):
         self.temp.cleanup()
@@ -81,7 +83,7 @@ class PrivateStateRestoreTests(unittest.TestCase):
         for generation in (-1, True):
             with self.assertRaises(ValueError):
                 restore_private_state_snapshot(
-                    snapshot(), memory_store=self.store,
+                    snapshot(), memory_store=self.store, quarantine_store=self.inbox,
                     agent_id="agent-a", current_generation=generation,
                 )
 
