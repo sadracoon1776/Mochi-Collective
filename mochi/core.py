@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Protocol
@@ -195,6 +196,7 @@ class PersonalityEngine:
             "- Do not request secrets, bypass safeguards, or claim unauthorized access.",
             "- Do not perform external side effects without explicit authorization.",
             "- Ask for human approval before consequential actions.",
+            "OPTIONAL LEARNING PROPOSAL: If this interaction revealed a concise, reusable lesson, append one exact block: <mochi_lesson_proposal>{\"lesson\":\"...\",\"category\":\"...\"}</mochi_lesson_proposal>. Use JSON escaping. Do not include personal data or secrets. Omit the block if there is no durable lesson. This is only an untrusted proposal, never an approval.",
         ]
         for lesson in accepted_lessons or []:
             if lesson.get("status") == "accepted":
@@ -621,6 +623,34 @@ class MochiRuntime:
         self._agents = self._load_registry()
         self._adapters: dict[str, AgentAdapter] = {}
 
+    def _capture_lesson_proposal(self, *, agent_id: str, request_id: str, task: str, response: str) -> str:
+        """Extract one explicit structured proposal; store it only as untrusted review data."""
+        pattern = re.compile(r"<mochi_lesson_proposal>(.*?)</mochi_lesson_proposal>", re.DOTALL)
+        matches = list(pattern.finditer(response))
+        if not matches:
+            return response
+        if len(matches) != 1 or self.approved_lesson_store is None:
+            return pattern.sub("", response).strip()
+        try:
+            payload = json.loads(matches[0].group(1))
+        except (TypeError, ValueError):
+            return pattern.sub("", response).strip()
+        if not isinstance(payload, dict) or set(payload) != {"lesson", "category"}:
+            return pattern.sub("", response).strip()
+        lesson = payload.get("lesson")
+        category = payload.get("category")
+        if not isinstance(lesson, str) or not isinstance(category, str):
+            return pattern.sub("", response).strip()
+        evidence = json.dumps({"task": task[:4000], "response": response[:4000]}, ensure_ascii=False)
+        try:
+            self.approved_lesson_store.propose_lesson(
+                proposal_id=request_id, proposed_by=agent_id, lesson=lesson,
+                category=category, evidence=evidence,
+            )
+        except (TypeError, ValueError):
+            # A malformed or duplicate suggestion must not fail the user task.
+            pass
+        return pattern.sub("", response).strip()
     def _accepted_lessons_for_prompt(self) -> list[dict[str, Any]]:
         """Load only lessons finalized through the authenticated decision store.
 
@@ -1464,6 +1494,9 @@ class MochiRuntime:
                 "error_type": type(exc).__name__,
             })
             raise
+        response = self._capture_lesson_proposal(
+            agent_id=key, request_id=request_id, task=clean_task, response=response,
+        )
         result = {
             "request_id": request_id,
             "agent_id": key,
