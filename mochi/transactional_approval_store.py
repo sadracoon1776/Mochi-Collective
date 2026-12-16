@@ -137,10 +137,12 @@ class TransactionalApprovalStore:
         """Export only untrusted, still-pending agent proposals for encrypted transport."""
         with self._connect() as db:
             rows = db.execute(
-                """SELECT lesson, category, source, evidence, created_at, proposed_by
-                FROM pending_lessons
-                WHERE origin = 'agent_proposal' AND trust = 'untrusted'
-                ORDER BY created_at, source"""
+                """SELECT p.lesson, p.category, p.source, p.evidence, p.created_at, p.proposed_by
+                FROM pending_lessons p
+                LEFT JOIN lesson_decisions d ON d.lesson_id = p.lesson_id
+                WHERE p.origin = 'agent_proposal' AND p.trust = 'untrusted'
+                  AND d.lesson_id IS NULL
+                ORDER BY p.created_at, p.source"""
             ).fetchall()
         if len(rows) > 500:
             raise ValueError("Pending proposal export exceeds its record limit.")
