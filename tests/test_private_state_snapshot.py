@@ -74,7 +74,7 @@ class PrivateStateSnapshotTests(unittest.TestCase):
         )
         self.proposals.review_once(
             nonce="decision-proposal-2", reviewer_id="operator",
-            lesson_id=accepted["lesson_id"], decision="accepted",
+            lesson_id=accepted["lesson_id"], decision="accepted", note="Human-reviewed.",
         )
         snapshot = build_private_state_snapshot(
             memory_store=self.memory, lesson_ledger=self.lessons,
