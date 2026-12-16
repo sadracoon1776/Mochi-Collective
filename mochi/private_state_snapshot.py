@@ -55,8 +55,14 @@ def build_private_state_snapshot(
         })
 
     pending_proposals = proposal_store.export_pending_proposals() if proposal_store is not None else []
-    if quarantine_store is not None:
-        pending_proposals.extend(quarantine_store.export_pending_proposals(agent_id=owner))
+    quarantined = (
+        quarantine_store.export_snapshot_records(agent_id=owner)
+        if quarantine_store is not None else
+        {"lessons": [], "objectives": [], "pending_proposals": []}
+    )
+    lessons.extend(quarantined["lessons"])
+    objectives.extend(quarantined["objectives"])
+    pending_proposals.extend(quarantined["pending_proposals"])
     unique_proposals = {}
     for proposal in pending_proposals:
         identity = (proposal["proposed_by"], proposal["proposal_id"])
