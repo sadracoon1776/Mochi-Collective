@@ -16,7 +16,7 @@ from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
 
 FORMAT = "MOCHI-PRIVATE-STATE"
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 MAX_PLAINTEXT_BYTES = 1_048_576
 MAX_ENVELOPE_BYTES = 2_097_152
 MAX_AGE = timedelta(days=30)
@@ -29,6 +29,7 @@ KEY_ID_PATTERN = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
 MEMORY_FIELDS = {"record_id", "source", "created_at", "content", "trust"}
 LESSON_FIELDS = {"record_id", "source", "created_at", "content", "status"}
 OBJECTIVE_FIELDS = {"record_id", "source", "created_at", "content", "status"}
+PROPOSAL_FIELDS = {"proposal_id", "proposed_by", "lesson", "category", "evidence", "created_at"}
 
 
 class PrivateStateError(ValueError):
@@ -74,9 +75,34 @@ def _validate_records(
     return clean
 
 
+def _validate_proposals(value: Any) -> list[dict[str, str]]:
+    if not isinstance(value, list) or len(value) > MAX_RECORDS:
+        raise PrivateStateError("Invalid pending proposal collection.")
+    clean: list[dict[str, str]] = []
+    seen: set[tuple[str, str]] = set()
+    for item in value:
+        if not isinstance(item, dict) or set(item) != PROPOSAL_FIELDS:
+            raise PrivateStateError("Invalid pending proposal fields.")
+        if not all(isinstance(v, str) for v in item.values()):
+            raise PrivateStateError("Invalid pending proposal values.")
+        if any(len(v) > MAX_TEXT_CHARS for v in item.values()):
+            raise PrivateStateError("Pending proposal field exceeds the size limit.")
+        proposal_id = item["proposal_id"].strip()
+        author = item["proposed_by"].strip()
+        if not proposal_id or not author or not item["lesson"].strip() or not item["category"].strip():
+            raise PrivateStateError("Pending proposal identity and content are required.")
+        identity = (author, proposal_id)
+        if identity in seen:
+            raise PrivateStateError("Duplicate pending proposal identity.")
+        _utc_datetime(item["created_at"])
+        seen.add(identity)
+        clean.append(dict(item))
+    return clean
+
+
 def validate_state(state: Any) -> dict[str, Any]:
     """Validate the exact v1 allowlist; reject unknown fields."""
-    required = {"schema_version", "owner_id", "generation", "memories", "lessons", "objectives"}
+    required = {"schema_version", "owner_id", "generation", "memories", "lessons", "objectives", "pending_proposals"}
     if not isinstance(state, dict) or set(state) != required:
         raise PrivateStateError("Private-state schema fields are invalid.")
     owner_id = state["owner_id"]
@@ -98,6 +124,7 @@ def validate_state(state: Any) -> dict[str, Any]:
         "objectives": _validate_records(
             state["objectives"], OBJECTIVE_FIELDS, "objective", max_records=MAX_OBJECTIVES
         ),
+        "pending_proposals": _validate_proposals(state["pending_proposals"]),
     }
 
 
