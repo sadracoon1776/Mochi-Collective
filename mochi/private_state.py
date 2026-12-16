@@ -113,7 +113,6 @@ def encrypt_state(
     plaintext = json.dumps(clean, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
     if len(plaintext) > MAX_PLAINTEXT_BYTES:
         raise PrivateStateError("Private-state payload exceeds the size limit.")
-    nonce = AESGCM.generate_key(bit_length=128)[:NONCE_BYTES]  # replaced below with OS-backed nonce
     import os
     nonce = os.urandom(NONCE_BYTES)
     header = {
