@@ -114,6 +114,58 @@ class TransactionalLessonLearningTests(unittest.TestCase):
         )
         response = '<mochi_lesson_proposal>{"lesson":"A lesson","category":"general"}</mochi_lesson_proposal>'
         self.assertEqual(runtime._capture_lesson_proposal(agent_id="mochi", request_id="req-no-store", task="Task", response=response), "")
+    def test_pending_agent_proposals_round_trip_without_acceptance(self):
+        self.store.propose_lesson(
+            proposal_id="wake-proposal-001", proposed_by="mochi-agent",
+            lesson="Check source reliability.", category="research",
+            evidence="Untrusted task excerpt.",
+        )
+        accepted = self.store.propose_lesson(
+            proposal_id="wake-proposal-002", proposed_by="mochi-agent",
+            lesson="Already reviewed.", category="general",
+        )
+        self.store.review_once(
+            nonce="review-wake-proposal-002", reviewer_id="operator-1",
+            lesson_id=accepted["lesson_id"], decision="accepted", note="Reviewed.",
+        )
+        self.store.stage_once(
+            nonce="operator-stage-wake", reviewer_id="operator-1",
+            quarantine_id="restored-candidate", lesson="Operator staged item",
+            evidence="Not an agent proposal.",
+        )
+
+        exported = self.store.export_pending_proposals()
+        self.assertEqual(len(exported), 1)
+        self.assertEqual(exported[0]["proposal_id"], "wake-proposal-001")
+
+        restored = TransactionalApprovalStore(Path(self.temp.name) / "restored.sqlite3")
+        self.assertEqual(restored.restore_pending_proposals(exported), {"imported": 1, "skipped": 0})
+        pending = restored.list(status="pending_review")
+        self.assertEqual(len(pending), 1)
+        self.assertEqual(pending[0]["lesson"], "Check source reliability.")
+        self.assertEqual(pending[0]["trust"], "untrusted")
+        self.assertEqual(pending[0]["origin"], "agent_proposal")
+        self.assertEqual(restored.accepted_lessons(), [])
+        self.assertEqual(restored.restore_pending_proposals(exported), {"imported": 0, "skipped": 1})
+        self.assertEqual(len(restored.list()), 1)
+
+    def test_pending_proposal_restore_rejects_conflicting_or_duplicate_payloads(self):
+        proposal = {
+            "proposal_id": "stable-id", "proposed_by": "mochi-agent",
+            "lesson": "Original candidate.", "category": "reasoning",
+            "evidence": "Evidence excerpt.",
+            "created_at": "2026-12-15T12:00:00+00:00",
+        }
+        restored = TransactionalApprovalStore(Path(self.temp.name) / "restore-conflict.sqlite3")
+        self.assertEqual(restored.restore_pending_proposals([proposal]), {"imported": 1, "skipped": 0})
+        changed = dict(proposal, lesson="Changed candidate.")
+        with self.assertRaises(ValueError):
+            restored.restore_pending_proposals([changed])
+        with self.assertRaises(ValueError):
+            restored.restore_pending_proposals([proposal, proposal])
+        self.assertEqual(len(restored.list()), 1)
+        self.assertEqual(restored.list()[0]["lesson"], "Original candidate.")
+
     def test_legacy_boolean_approvals_are_not_injected_into_prompts(self):
         legacy = self.legacy.record("Legacy approved guidance.")
         self.legacy.review(legacy["lesson_id"], accept=True, operator_authorized=True)
