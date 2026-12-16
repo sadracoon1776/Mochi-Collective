@@ -46,6 +46,7 @@ class PrivateStateSnapshotTests(unittest.TestCase):
             generation=7,
         )
 
+        self.assertEqual(snapshot["owner_id"], "agent-a")
         self.assertEqual(snapshot["generation"], 7)
         self.assertEqual([item["record_id"] for item in snapshot["memories"]], [own["memory_id"]])
         self.assertEqual(snapshot["memories"][0]["trust"], "untrusted")
@@ -67,6 +68,7 @@ class PrivateStateSnapshotTests(unittest.TestCase):
             agent_id="agent-a",
             generation=0,
         )
+        self.assertEqual(snapshot["owner_id"], "agent-a")
         self.assertEqual(snapshot["memories"], [])
         self.assertEqual(snapshot["lessons"], [])
         self.assertEqual(snapshot["objectives"], [])
