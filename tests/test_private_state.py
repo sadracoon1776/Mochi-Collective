@@ -78,6 +78,20 @@ class PrivateStateTests(unittest.TestCase):
         with self.assertRaises(PrivateStateError):
             self.encode(state)
 
+    def test_enforces_objective_limit_and_untrusted_memory_provenance(self):
+        state = sample_state()
+        state["objectives"] = [{
+            "record_id": f"o-{index}", "source": "operator", "created_at": NOW.isoformat(),
+            "content": "Objective", "status": "active",
+        } for index in range(101)]
+        with self.assertRaises(PrivateStateError):
+            self.encode(state)
+
+        state = sample_state()
+        state["memories"][0]["trust"] = "trusted"
+        with self.assertRaises(PrivateStateError):
+            self.encode(state)
+
     def test_rejects_invalid_key_and_envelope_size(self):
         with self.assertRaises(PrivateStateError):
             encrypt_state(sample_state(), key=b"short", key_id="test-key", now=NOW)
