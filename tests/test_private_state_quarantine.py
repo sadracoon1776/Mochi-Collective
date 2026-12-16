@@ -12,8 +12,9 @@ NOW = datetime(2026, 12, 15, tzinfo=timezone.utc).isoformat()
 
 def snapshot():
     return {
-        "schema_version": 1, "owner_id": "agent-a", "generation": 2,
+        "schema_version": 2, "owner_id": "agent-a", "generation": 2,
         "memories": [],
+        "pending_proposals": [],
         "lessons": [{
             "record_id": "lesson-1", "source": "agent-a", "created_at": NOW,
             "content": "A lesson from a prior run.", "status": "accepted",
@@ -36,7 +37,7 @@ class PrivateStateQuarantineTests(unittest.TestCase):
     def test_stages_as_untrusted_without_promoting_original_status(self):
         result = self.inbox.stage_snapshot_records(snapshot())
         entries = self.inbox.list(agent_id="agent-a")
-        self.assertEqual(result, {"lessons": 1, "objectives": 1})
+        self.assertEqual(result, {"lessons": 1, "objectives": 1, "proposals": 0})
         self.assertEqual(len(entries), 2)
         for entry in entries:
             self.assertEqual(entry["status"], "untrusted_quarantined")
@@ -47,7 +48,7 @@ class PrivateStateQuarantineTests(unittest.TestCase):
     def test_staging_is_idempotent(self):
         self.inbox.stage_snapshot_records(snapshot())
         result = self.inbox.stage_snapshot_records(snapshot())
-        self.assertEqual(result, {"lessons": 0, "objectives": 0})
+        self.assertEqual(result, {"lessons": 0, "objectives": 0, "proposals": 0})
         self.assertEqual(len(self.inbox.list()), 2)
 
     def test_agent_filter_does_not_leak_other_agents(self):
