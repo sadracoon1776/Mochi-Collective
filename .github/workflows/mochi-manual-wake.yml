@@ -104,8 +104,17 @@ jobs:
           MOCHI_WAKE_CYCLES: ${{ inputs.cycles || '1' }}
           MOCHI_WAKE_TASK: ${{ inputs.task || 'Review the current MOCHI cycle context and suggest one small, safe next step. Do not claim to have changed files or contacted other agents.' }}
           MOCHI_PRIVATE_STATE_PATH: ${{ runner.temp }}/mochi-private-state.enc
+          MOCHI_WAKE_REPORT_PATH: ${{ runner.temp }}/mochi-wake-report.json
         run: |
           python run.py wake --cycles "$MOCHI_WAKE_CYCLES" --task "$MOCHI_WAKE_TASK"
+
+      - name: Upload privacy-minimized wake report
+        uses: actions/upload-artifact@v4
+        with:
+          name: mochi-wake-report
+          path: ${{ runner.temp }}/mochi-wake-report.json
+          if-no-files-found: error
+          retention-days: 14
 
       - name: Upload encrypted state for the next wake
         if: env.MOCHI_PRIVATE_STATE_KEY != ''
