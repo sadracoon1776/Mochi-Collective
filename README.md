@@ -12,6 +12,9 @@ We do not treat unusual personalities or unsupported capabilities as reasons to 
 
 ## The collective
 
+### Autonomous operation — let MOCHI take initiative
+A bounded, interruptible autonomy controller can schedule repeated reasoning turns through the existing runtime. It does not grant new permissions or make external actions on its own. A production model provider, host scheduler, and authenticated network identity are still future work.
+
 ### 1. Replication — make MOCHIs
 A new MOCHI can inherit the shared foundation and carry explicit lineage from another instance. Replication creates a distinct identity. It does not pretend the new instance personally lived the parent's experiences.
 
