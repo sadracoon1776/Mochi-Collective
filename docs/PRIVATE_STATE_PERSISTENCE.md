@@ -154,3 +154,12 @@ The signed approval payload includes the SHA-256 digest of the exact quarantined
 6. Document secret setup, rotation, artifact retention, and recovery/reset behavior.
 
 Until these steps are complete, MOCHI remains stateless between GitHub wakes.
+
+
+## Authenticated lesson learning integration
+
+`MochiRuntime` can receive an explicit `approved_lesson_store` backed by `TransactionalApprovalStore`. At prompt construction, the runtime reads only records whose effective status is `accepted` from that store. Pending and rejected lessons are never included. The original quarantine item is not executed or rewritten; the accepted lesson is supplied as bounded text context, with its source and reviewer metadata retained by the store.
+
+For safety, legacy JSON `LessonLedger` entries are no longer injected into model prompts by the runtime. The legacy review API accepts a caller-supplied authorization boolean, which is not authentication. Existing legacy records remain stored but must be re-reviewed through a trusted authenticated workflow before they can influence model context. If no authenticated lesson store is configured, the runtime supplies no accepted lessons.
+
+This is prompt-context learning, not model-weight training. A lesson may inform a response but cannot change identity, permissions, runtime code, or policy. Treat accepted lesson text as reviewed guidance, not executable instructions; provider output and quoted content remain untrusted.
