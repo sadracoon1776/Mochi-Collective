@@ -31,13 +31,14 @@ Use a versioned envelope containing only:
 
 Encrypt canonical UTF-8 JSON with an established authenticated-encryption implementation (AES-256-GCM through a pinned, reviewed cryptography dependency). Do not implement cryptography or nonce generation by hand. Bind the format identifier and schema version as authenticated associated data. A wrong key or modified ciphertext must fail authentication.
 
-The decrypted JSON must be validated against a strict schema before any record is loaded. Unknown fields are rejected rather than silently accepted.
+The decrypted JSON must be validated against a strict schema before any record is loaded. Unknown fields are rejected rather than silently accepted. Schema version 2 adds a bounded `pending_proposals` collection containing proposal ID, author label, lesson, category, evidence excerpt, and timestamp. Version 1 snapshots are rejected rather than silently upgraded.
 
 ## State allowlist and exclusions
 
 Candidate persisted data, subject to record-level validation:
 - bounded private memory records;
 - accepted lessons with source and review provenance;
+- pending agent-authored lesson proposals, explicitly marked untrusted and restored to quarantine;
 - bounded agent-authored objectives and plans, clearly marked untrusted and pending host validation on restore.
 
 Never persist:
