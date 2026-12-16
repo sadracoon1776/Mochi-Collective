@@ -100,6 +100,23 @@ class TransactionalApprovalStore:
             if status is None or item["status"] == status: items.append(item)
         return items
 
+    def accepted_lessons(self) -> list[dict[str, Any]]:
+        """Return only human-accepted lessons in the runtime prompt schema."""
+        return [
+            {
+                "lesson_id": item["lesson_id"],
+                "lesson": item["lesson"],
+                "category": item["category"],
+                "source": item["source"],
+                "evidence": item["evidence"],
+                "status": "accepted",
+                "reviewed_at": item["reviewed_at"],
+                "reviewer_id": item["reviewer_id"],
+                "decision_note": item["decision_note"],
+            }
+            for item in self.list(status="accepted")
+        ]
+
     def get(self, lesson_id: str) -> dict[str, Any] | None:
         return next((item for item in self.list() if item["lesson_id"] == lesson_id), None)
 
