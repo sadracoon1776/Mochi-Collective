@@ -70,6 +70,50 @@ class TransactionalLessonLearningTests(unittest.TestCase):
         self.assertNotIn("candidate-rejected verified lesson", prompt)
         self.assertNotIn("Pending lesson", prompt)
 
+    def test_runtime_captures_explicit_proposal_as_untrusted(self):
+        response = (
+            "Useful answer.\n"
+            '<mochi_lesson_proposal>{"lesson":"Check assumptions before concluding.","category":"reasoning"}</mochi_lesson_proposal>'
+        )
+        visible = self.runtime._capture_lesson_proposal(
+            agent_id="mochi-agent", request_id="req-learning-001",
+            task="Compare two explanations.", response=response,
+        )
+        self.assertEqual(visible, "Useful answer.")
+        pending = self.store.list(status="pending_review")
+        self.assertEqual(len(pending), 1)
+        self.assertEqual(pending[0]["lesson"], "Check assumptions before concluding.")
+        self.assertEqual(pending[0]["trust"], "untrusted")
+        self.assertEqual(self.store.accepted_lessons(), [])
+
+    def test_runtime_ignores_malformed_or_multiple_proposal_blocks(self):
+        malformed = '<mochi_lesson_proposal>{"lesson":}</mochi_lesson_proposal>'
+        visible = self.runtime._capture_lesson_proposal(
+            agent_id="mochi-agent", request_id="req-learning-002", task="Task", response=malformed,
+        )
+        self.assertEqual(visible, "")
+        multiple = (
+            '<mochi_lesson_proposal>{"lesson":"A","category":"x"}</mochi_lesson_proposal>'
+            '<mochi_lesson_proposal>{"lesson":"B","category":"x"}</mochi_lesson_proposal>'
+        )
+        self.runtime._capture_lesson_proposal(
+            agent_id="mochi-agent", request_id="req-learning-003", task="Task", response=multiple,
+        )
+        self.assertEqual(self.store.list(), [])
+
+    def test_runtime_without_proposal_store_strips_suggestion_without_persisting(self):
+        runtime = MochiRuntime(
+            lessons=self.legacy, memory=MemoryStore(Path(self.temp.name) / "memory-no-proposal.json"),
+            audit_path=Path(self.temp.name) / "audit-no-proposal.json",
+            registry_path=Path(self.temp.name) / "agents-no-proposal.json",
+            rehabilitation_path=Path(self.temp.name) / "rehab-no-proposal.json",
+            objective_path=Path(self.temp.name) / "objectives-no-proposal.json",
+            workspace_path=Path(self.temp.name) / "workspace-no-proposal.json",
+            action_proposal_path=Path(self.temp.name) / "actions-no-proposal.json",
+            internal_state_path=Path(self.temp.name) / "internal-no-proposal.json",
+        )
+        response = '<mochi_lesson_proposal>{"lesson":"A lesson","category":"general"}</mochi_lesson_proposal>'
+        self.assertEqual(runtime._capture_lesson_proposal(agent_id="mochi", request_id="req-no-store", task="Task", response=response), "")
     def test_legacy_boolean_approvals_are_not_injected_into_prompts(self):
         legacy = self.legacy.record("Legacy approved guidance.")
         self.legacy.review(legacy["lesson_id"], accept=True, operator_authorized=True)
