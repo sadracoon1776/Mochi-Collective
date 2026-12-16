@@ -149,7 +149,10 @@ class PrivateStateApprovalGateway:
         current = now or datetime.now(timezone.utc)
         if current.tzinfo is None: raise ValueError("Current time must include a timezone.")
         actions = {"quarantine.lesson.accept": "accepted", "quarantine.lesson.reject": "rejected"}
-        decision = actions.get(payload["action"])
+        action = payload["action"]
+        if not isinstance(action, str):
+            raise PermissionError("Decision action is not permitted.")
+        decision = actions.get(action)
         if decision is None: raise PermissionError("Decision action is not permitted.")
         reviewer, lesson_id, nonce, note, digest = (payload[k] for k in ("reviewer_id", "lesson_id", "nonce", "note", "lesson_sha256"))
         if not isinstance(reviewer, str) or not reviewer.strip() or len(reviewer) > 128:
