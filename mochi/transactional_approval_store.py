@@ -150,7 +150,7 @@ class TransactionalApprovalStore:
             source = row["source"]
             if not isinstance(source, str) or not source.startswith(prefix):
                 raise ValueError("Pending proposal provenance is invalid.")
-            proposed_by, separator, proposal_id = source[len(prefix):].partition(":")
+            proposed_by, separator, proposal_id = source[len(prefix):].rpartition(":")
             if not separator or not proposed_by or not proposal_id or proposed_by != row["proposed_by"]:
                 raise ValueError("Pending proposal provenance is invalid.")
             exported.append({
