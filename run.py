@@ -11,7 +11,9 @@ The demo uses a local deterministic adapter. It does not contact an AI provider.
 from __future__ import annotations
 
 import argparse
+import base64
 import json
+import os
 import tempfile
 import time
 from pathlib import Path
@@ -27,6 +29,11 @@ from mochi.core import (
 from mochi.autonomy import AutonomousAgent
 from mochi.model_provider import ModelProviderError, OpenAICompatibleAdapter
 from mochi.transactional_approval_store import TransactionalApprovalStore
+from mochi.private_state import PrivateStateError
+from mochi.private_state_file import read_encrypted_snapshot, write_encrypted_snapshot
+from mochi.private_state_snapshot import build_private_state_snapshot
+from mochi.private_state_restore import restore_private_state_snapshot
+from mochi.private_state_quarantine import PrivateStateQuarantine
 from mochi.rehabilitation import RehabilitationManager
 from mochi.supervisor import MochiSupervisor
 
@@ -132,11 +139,48 @@ def command_demo(_: argparse.Namespace) -> int:
 
 
 def command_wake(args: argparse.Namespace) -> int:
-    """Run a manually requested, stateless GitHub wake cycle."""
+    """Run a bounded wake; encrypted continuity is enabled only by explicit secrets."""
     try:
         adapter = OpenAICompatibleAdapter.from_environment()
+        encoded_key = os.environ.get("MOCHI_PRIVATE_STATE_KEY", "").strip()
+        key_id = os.environ.get("MOCHI_PRIVATE_STATE_KEY_ID", "").strip()
+        state_path_value = os.environ.get("MOCHI_PRIVATE_STATE_PATH", "").strip()
+        persistence_enabled = bool(encoded_key or key_id or state_path_value)
+        if persistence_enabled and not (encoded_key and key_id and state_path_value):
+            raise ValueError("Private-state persistence requires key, key ID, and state path.")
+        state_key = None
+        if persistence_enabled:
+            try:
+                state_key = base64.b64decode(encoded_key, validate=True)
+            except (ValueError, base64.binascii.Error):
+                raise ValueError("Private-state key must be valid base64.") from None
+            if len(state_key) != 32:
+                raise ValueError("Private-state key must decode to exactly 32 bytes.")
+
         with tempfile.TemporaryDirectory(prefix="mochi-wake-") as temporary:
-            runtime = build_runtime(Path(temporary))
+            folder = Path(temporary)
+            runtime = build_runtime(folder)
+            quarantine = PrivateStateQuarantine(folder / "private_state_quarantine.json")
+            state_path = Path(state_path_value) if persistence_enabled else None
+            generation = 0
+            if persistence_enabled and state_path.exists():
+                previous = read_encrypted_snapshot(
+                    state_path, key=state_key, expected_key_id=key_id,
+                )
+                if previous["owner_id"] != "mochi-github-wake":
+                    raise ValueError("Private-state snapshot belongs to another agent.")
+                generation = previous["generation"]
+                report = restore_private_state_snapshot(
+                    previous, memory_store=runtime.memory,
+                    quarantine_store=quarantine, agent_id="mochi-github-wake",
+                    current_generation=generation,
+                )
+            else:
+                report = {
+                    "memories_imported": 0, "lessons_quarantined": 0,
+                    "objectives_quarantined": 0, "proposals_quarantined": 0,
+                }
+
             identity = {
                 "name": "Mochi",
                 "role": "bounded autonomous collective assistant",
@@ -162,10 +206,26 @@ def command_wake(args: argparse.Namespace) -> int:
                 interval_seconds=0,
                 task=args.task,
             )
+
+            if persistence_enabled:
+                snapshot = build_private_state_snapshot(
+                    memory_store=runtime.memory,
+                    lesson_ledger=runtime.lessons,
+                    objective_store=runtime.objectives,
+                    agent_id="mochi-github-wake",
+                    generation=generation + 1,
+                    proposal_store=runtime.approved_lesson_store,
+                    quarantine_store=quarantine,
+                )
+                write_encrypted_snapshot(
+                    state_path, snapshot, key=state_key, key_id=key_id,
+                )
+
             print(json.dumps({
                 "status": agent.status()["state"],
                 "cycles_completed": len(results),
-                "runtime_state": "temporary_and_discarded",
+                "runtime_state": "encrypted_snapshot_saved" if persistence_enabled else "temporary_and_discarded",
+                "restored_untrusted_records": report,
                 "model_response": "not printed to workflow logs",
             }, indent=2))
         return 0
