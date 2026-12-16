@@ -1,0 +1,81 @@
+"""Integration tests for signed human decisions flowing into runtime prompts."""
+import tempfile
+import unittest
+from pathlib import Path
+
+from mochi.core import LessonLedger, MemoryStore, MochiRuntime, PersonalityEngine
+from mochi.transactional_approval_store import TransactionalApprovalStore
+
+
+class TransactionalLessonLearningTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        root = Path(self.temp.name)
+        self.store = TransactionalApprovalStore(root / "approved.sqlite3")
+        self.legacy = LessonLedger(root / "legacy-lessons.json")
+        self.runtime = MochiRuntime(
+            personality=PersonalityEngine(),
+            lessons=self.legacy,
+            memory=MemoryStore(root / "memory.json"),
+            audit_path=root / "audit.json",
+            registry_path=root / "agents.json",
+            rehabilitation_path=root / "rehabilitation.json",
+            objective_path=root / "objectives.json",
+            workspace_path=root / "workspaces.json",
+            action_proposal_path=root / "actions.json",
+            internal_state_path=root / "internal-state.json",
+            approved_lesson_store=self.store,
+        )
+
+    def tearDown(self):
+        self.temp.cleanup()
+
+    def stage_and_decide(self, *, quarantine_id, decision, nonce):
+        staged = self.store.stage_once(
+            nonce="stage-" + nonce,
+            reviewer_id="operator-1",
+            quarantine_id=quarantine_id,
+            lesson=quarantine_id + " verified lesson",
+            evidence="Authenticated staging.",
+        )
+        self.store.review_once(
+            nonce="decision-" + nonce,
+            reviewer_id="operator-1",
+            lesson_id=staged["lesson_id"],
+            decision=decision,
+            note="Human review completed.",
+        )
+        return staged
+
+    def test_only_human_accepted_transactional_lessons_enter_prompt(self):
+        accepted = self.stage_and_decide(
+            quarantine_id="candidate-accepted", decision="accepted", nonce="accepted-123456"
+        )
+        rejected = self.stage_and_decide(
+            quarantine_id="candidate-rejected", decision="rejected", nonce="rejected-123456"
+        )
+        pending = self.store.stage_once(
+            nonce="stage-pending-123456", reviewer_id="operator-1",
+            quarantine_id="candidate-pending", lesson="Pending lesson",
+            evidence="Awaiting decision.",
+        )
+
+        lessons = self.runtime._accepted_lessons_for_prompt()
+        ids = {item["lesson_id"] for item in lessons}
+        self.assertIn(accepted["lesson_id"], ids)
+        self.assertNotIn(rejected["lesson_id"], ids)
+        self.assertNotIn(pending["lesson_id"], ids)
+        prompt = self.runtime.personality.build_prompt(accepted_lessons=lessons)
+        self.assertIn("candidate-accepted verified lesson", prompt)
+        self.assertNotIn("candidate-rejected verified lesson", prompt)
+        self.assertNotIn("Pending lesson", prompt)
+
+    def test_legacy_accepted_lessons_remain_compatible(self):
+        legacy = self.legacy.record("Legacy approved guidance.")
+        self.legacy.review(legacy["lesson_id"], accept=True, operator_authorized=True)
+        lessons = self.runtime._accepted_lessons_for_prompt()
+        self.assertTrue(any(item["lesson_id"] == legacy["lesson_id"] for item in lessons))
+
+
+if __name__ == "__main__":
+    unittest.main()
