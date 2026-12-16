@@ -25,6 +25,8 @@ jobs:
         uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.python-version }}
+      - name: Install pinned runtime dependencies
+        run: python -m pip install --disable-pip-version-check -r requirements.txt
       - name: Compile Python sources
         run: python -m py_compile mochi/*.py run.py tests/*.py
       - name: Run regression unit tests
