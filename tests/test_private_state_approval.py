@@ -81,7 +81,8 @@ class PrivateStateApprovalTests(unittest.TestCase):
             self.gateway.stage_lesson_for_review(payload, signature, now=self.now)
 
     def test_tampering_and_wrong_signature_are_rejected(self):
-        payload, signature = self.signed(note="tampered")
+        payload, signature = self.signed()
+        payload["note"] = "tampered after signing"
         with self.assertRaises(PermissionError):
             self.gateway.stage_lesson_for_review(payload, signature, now=self.now)
 
