@@ -96,6 +96,13 @@ Quarantined lessons and objectives can be assessed with the read-only `mochi.pri
 
 This is triage, not verification or authorization. The function does not independently verify evidence sources, does not write to the quarantine inbox, and cannot accept a lesson or activate an objective. Candidate status remains `untrusted_quarantined`; candidate trust remains `untrusted`. A human or separately authorized host workflow must decide any later action. Never treat a review recommendation as proof that a claim is true.
 
+
+## Append-only review history
+
+Review recommendations and later human responses can be recorded with `mochi.private_state_review_history.PrivateStateReviewHistory`. Each event is appended as a separate record with a SHA-256 hash chained to the preceding record. Reads verify the complete chain before returning entries. The history is bounded by record count and encoded size.
+
+Review events retain the supplied evidence IDs, sources, stances, summaries, recommendation, and reviewer label. Human-decision events are separate and record `agree_keep`, `agree_reject`, `disagree`, or `defer`, with an optional note. Appending a human-decision event records what the caller says happened; it does not authenticate the reviewer or authorize a promotion. The hash chain is tamper-evident, not a digital signature: it does not prove authorship or prevent an attacker who can rewrite the entire file from rebuilding the chain. Events never modify quarantine candidates, lesson status, or active objectives.
+
 ## Required tests before enabling persistence
 
 - first wake with no prior artifact;
