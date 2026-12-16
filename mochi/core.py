@@ -622,11 +622,14 @@ class MochiRuntime:
         self._adapters: dict[str, AgentAdapter] = {}
 
     def _accepted_lessons_for_prompt(self) -> list[dict[str, Any]]:
-        """Combine legacy accepted lessons with signed-ledger decisions only."""
-        lessons = self.lessons.list(status="accepted")
-        if self.approved_lesson_store is not None:
-            lessons.extend(self.approved_lesson_store.accepted_lessons())
-        return lessons
+        """Load only lessons finalized through the authenticated decision store.
+
+        Legacy JSON lesson approvals used a caller-supplied boolean and are
+        deliberately excluded from model context until separately re-reviewed.
+        """
+        if self.approved_lesson_store is None:
+            return []
+        return self.approved_lesson_store.accepted_lessons()
 
     @staticmethod
     def _new_identity_record(identity: dict[str, Any], source: str) -> dict[str, Any]:
