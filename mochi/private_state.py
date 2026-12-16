@@ -21,6 +21,7 @@ MAX_PLAINTEXT_BYTES = 1_048_576
 MAX_ENVELOPE_BYTES = 2_097_152
 MAX_AGE = timedelta(days=30)
 MAX_RECORDS = 500
+MAX_OBJECTIVES = 100
 MAX_TEXT_CHARS = 20_000
 KEY_BYTES = 32
 NONCE_BYTES = 12
@@ -46,8 +47,10 @@ def _utc_datetime(value: str) -> datetime:
     return parsed.astimezone(timezone.utc)
 
 
-def _validate_records(value: Any, fields: set[str], name: str) -> list[dict[str, str]]:
-    if not isinstance(value, list) or len(value) > MAX_RECORDS:
+def _validate_records(
+    value: Any, fields: set[str], name: str, *, max_records: int = MAX_RECORDS
+) -> list[dict[str, str]]:
+    if not isinstance(value, list) or len(value) > max_records:
         raise PrivateStateError(f"Invalid {name} collection.")
     clean: list[dict[str, str]] = []
     seen: set[str] = set()
@@ -64,6 +67,8 @@ def _validate_records(value: Any, fields: set[str], name: str) -> list[dict[str,
         if not record["content"].strip() or not record["source"].strip():
             raise PrivateStateError(f"Empty {name} content or source.")
         _utc_datetime(record["created_at"])
+        if name == "memory" and record["trust"] != "untrusted":
+            raise PrivateStateError("Restored memories must remain untrusted.")
         seen.add(record_id)
         clean.append(dict(record))
     return clean
@@ -86,7 +91,9 @@ def validate_state(state: Any) -> dict[str, Any]:
         "generation": generation,
         "memories": _validate_records(state["memories"], MEMORY_FIELDS, "memory"),
         "lessons": _validate_records(state["lessons"], LESSON_FIELDS, "lesson"),
-        "objectives": _validate_records(state["objectives"], OBJECTIVE_FIELDS, "objective"),
+        "objectives": _validate_records(
+            state["objectives"], OBJECTIVE_FIELDS, "objective", max_records=MAX_OBJECTIVES
+        ),
     }
 
 
