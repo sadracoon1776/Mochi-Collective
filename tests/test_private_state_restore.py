@@ -7,6 +7,7 @@ from datetime import datetime, timezone
 from mochi.core import MemoryStore
 from mochi.private_state_restore import restore_private_state_snapshot
 from mochi.private_state_quarantine import PrivateStateQuarantine
+from mochi.private_state import encrypt_state, decrypt_state
 
 
 NOW = datetime(2026, 12, 15, tzinfo=timezone.utc).isoformat()
@@ -74,6 +75,22 @@ class PrivateStateRestoreTests(unittest.TestCase):
         self.assertEqual(first["memories_imported"], 1)
         self.assertEqual(second["memories_imported"], 0)
         self.assertEqual(len(self.store.recall_agent("agent-a")), 1)
+
+    def test_encrypted_round_trip_restores_proposals_only_to_quarantine(self):
+        key = b"p" * 32
+        encoded = encrypt_state(snapshot(), key=key, key_id="wake-key")
+        self.assertNotIn(b"A pending proposal.", encoded)
+        restored_snapshot = decrypt_state(encoded, key=key, expected_key_id="wake-key")
+        report = restore_private_state_snapshot(
+            restored_snapshot, memory_store=self.store, quarantine_store=self.inbox,
+            agent_id="agent-a", current_generation=3,
+        )
+        self.assertEqual(report["proposals_quarantined"], 1)
+        candidates = self.inbox.list(agent_id="agent-a")
+        proposal = next(item for item in candidates if item["record_type"] == "lesson_proposal")
+        self.assertEqual(proposal["content"], "A pending proposal.")
+        self.assertEqual(proposal["trust"], "untrusted")
+        self.assertEqual(proposal["status"], "untrusted_quarantined")
 
     def test_rejects_owner_mismatch_and_stale_generation_without_import(self):
         with self.assertRaises(ValueError):
