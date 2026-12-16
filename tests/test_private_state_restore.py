@@ -5,7 +5,7 @@ from pathlib import Path
 from datetime import datetime, timezone
 
 from mochi.core import MemoryStore
-from mochi.private_state_restore import restore_private_state_snapshot
+from mochi.private_state_restore import restore_private_state_snapshot\nfrom mochi.private_state_quarantine import PrivateStateQuarantine
 
 
 NOW = datetime(2026, 12, 15, tzinfo=timezone.utc).isoformat()
@@ -37,19 +37,19 @@ def snapshot(owner="agent-a", generation=3):
 class PrivateStateRestoreTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
-        self.store = MemoryStore(Path(self.temp.name) / "memory.json")
+        self.store = MemoryStore(Path(self.temp.name) / "memory.json")\n        self.inbox = PrivateStateQuarantine(Path(self.temp.name) / "inbox.json")
 
     def tearDown(self):
         self.temp.cleanup()
 
     def test_imports_only_owned_memories_as_untrusted_and_defers_other_records(self):
         report = restore_private_state_snapshot(
-            snapshot(), memory_store=self.store, agent_id="agent-a",
+            snapshot(), memory_store=self.store, quarantine_store=self.inbox, agent_id="agent-a",
             current_generation=2,
         )
         memories = self.store.recall_agent("agent-a")
         self.assertEqual(report, {
-            "memories_imported": 1, "lessons_deferred": 1, "objectives_deferred": 1,
+            "memories_imported": 1, "lessons_quarantined": 1, "objectives_quarantined": 1,
         })
         self.assertEqual(len(memories), 1)
         self.assertEqual(memories[0]["trust"], "untrusted")
@@ -57,7 +57,7 @@ class PrivateStateRestoreTests(unittest.TestCase):
         self.assertEqual(self.store.recall_agent("agent-b"), [])
 
     def test_repeat_restore_is_idempotent(self):
-        kwargs = dict(memory_store=self.store, agent_id="agent-a", current_generation=3)
+        kwargs = dict(memory_store=self.store, quarantine_store=self.inbox, agent_id="agent-a", current_generation=3)
         first = restore_private_state_snapshot(snapshot(), **kwargs)
         second = restore_private_state_snapshot(snapshot(), **kwargs)
         self.assertEqual(first["memories_imported"], 1)
@@ -67,12 +67,12 @@ class PrivateStateRestoreTests(unittest.TestCase):
     def test_rejects_owner_mismatch_and_stale_generation_without_import(self):
         with self.assertRaises(ValueError):
             restore_private_state_snapshot(
-                snapshot(owner="agent-b"), memory_store=self.store,
+                snapshot(owner="agent-b"), memory_store=self.store, quarantine_store=self.inbox,
                 agent_id="agent-a", current_generation=0,
             )
         with self.assertRaises(ValueError):
             restore_private_state_snapshot(
-                snapshot(generation=1), memory_store=self.store,
+                snapshot(generation=1), memory_store=self.store, quarantine_store=self.inbox,
                 agent_id="agent-a", current_generation=2,
             )
         self.assertEqual(self.store.recall_agent("agent-a"), [])
