@@ -6,6 +6,7 @@ from pathlib import Path
 from mochi.core import LessonLedger, MemoryStore
 from mochi.objectives import ObjectiveStore
 from mochi.private_state_snapshot import build_private_state_snapshot
+from mochi.transactional_approval_store import TransactionalApprovalStore
 
 
 class PrivateStateSnapshotTests(unittest.TestCase):
@@ -15,6 +16,7 @@ class PrivateStateSnapshotTests(unittest.TestCase):
         self.memory = MemoryStore(root / "memory.json")
         self.lessons = LessonLedger(root / "lessons.json")
         self.objectives = ObjectiveStore(root / "objectives.json")
+        self.proposals = TransactionalApprovalStore(root / "proposals.sqlite3")
 
     def tearDown(self):
         self.temp.cleanup()
@@ -44,6 +46,7 @@ class PrivateStateSnapshotTests(unittest.TestCase):
             objective_store=self.objectives,
             agent_id="agent-a",
             generation=7,
+            proposal_store=self.proposals,
         )
 
         self.assertEqual(snapshot["owner_id"], "agent-a")
@@ -54,10 +57,33 @@ class PrivateStateSnapshotTests(unittest.TestCase):
         self.assertEqual(len(snapshot["objectives"]), 1)
         self.assertEqual(snapshot["objectives"][0]["content"], "Continue the research")
         self.assertEqual(snapshot["objectives"][0]["status"], "active_untrusted")
+        self.assertEqual(snapshot["pending_proposals"], [])
         self.assertNotIn("Other agent secret", repr(snapshot))
         self.assertNotIn("Still pending", repr(snapshot))
         self.assertNotIn("rationale", repr(snapshot))
         self.assertNotIn("history", repr(snapshot))
+
+    def test_exports_only_pending_untrusted_agent_proposals(self):
+        self.proposals.propose_lesson(
+            proposal_id="proposal-1", proposed_by="agent-a",
+            lesson="Check claims.", category="reasoning", evidence="Task excerpt",
+        )
+        accepted = self.proposals.propose_lesson(
+            proposal_id="proposal-2", proposed_by="agent-a",
+            lesson="Already accepted.", category="general",
+        )
+        self.proposals.review_once(
+            nonce="decision-proposal-2", reviewer_id="operator",
+            lesson_id=accepted["lesson_id"], decision="accepted",
+        )
+        snapshot = build_private_state_snapshot(
+            memory_store=self.memory, lesson_ledger=self.lessons,
+            objective_store=self.objectives, proposal_store=self.proposals,
+            agent_id="agent-a", generation=8,
+        )
+        self.assertEqual(len(snapshot["pending_proposals"]), 1)
+        self.assertEqual(snapshot["pending_proposals"][0]["proposal_id"], "proposal-1")
+        self.assertNotIn("Already accepted.", repr(snapshot))
 
     def test_empty_agent_snapshot_is_valid_and_does_not_export_other_agents(self):
         self.memory.remember("Other agent note", agent_id="agent-b")
@@ -67,11 +93,13 @@ class PrivateStateSnapshotTests(unittest.TestCase):
             objective_store=self.objectives,
             agent_id="agent-a",
             generation=0,
+            proposal_store=self.proposals,
         )
         self.assertEqual(snapshot["owner_id"], "agent-a")
         self.assertEqual(snapshot["memories"], [])
         self.assertEqual(snapshot["lessons"], [])
         self.assertEqual(snapshot["objectives"], [])
+        self.assertEqual(snapshot["pending_proposals"], [])
 
     def test_rejects_invalid_agent_or_generation(self):
         for agent_id, generation in (("", 0), ("agent-a", -1), ("agent-a", True)):
