@@ -76,10 +76,13 @@ def _validate_records(
 
 def validate_state(state: Any) -> dict[str, Any]:
     """Validate the exact v1 allowlist; reject unknown fields."""
-    required = {"schema_version", "generation", "memories", "lessons", "objectives"}
+    required = {"schema_version", "owner_id", "generation", "memories", "lessons", "objectives"}
     if not isinstance(state, dict) or set(state) != required:
         raise PrivateStateError("Private-state schema fields are invalid.")
+    owner_id = state["owner_id"]
     generation = state["generation"]
+    if not isinstance(owner_id, str) or not owner_id.strip() or len(owner_id.strip()) > 128:
+        raise PrivateStateError("Invalid private-state owner ID.")
     if not isinstance(state["schema_version"], int) or isinstance(state["schema_version"], bool):
         raise PrivateStateError("Unsupported private-state schema.")
     if state["schema_version"] != SCHEMA_VERSION:
@@ -88,6 +91,7 @@ def validate_state(state: Any) -> dict[str, Any]:
         raise PrivateStateError("Invalid private-state generation.")
     return {
         "schema_version": SCHEMA_VERSION,
+        "owner_id": owner_id.strip(),
         "generation": generation,
         "memories": _validate_records(state["memories"], MEMORY_FIELDS, "memory"),
         "lessons": _validate_records(state["lessons"], LESSON_FIELDS, "lesson"),
