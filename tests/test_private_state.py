@@ -18,7 +18,7 @@ NOW = datetime(2026, 12, 15, 12, 0, tzinfo=timezone.utc)
 
 def sample_state():
     return {
-        "schema_version": 1,
+        "schema_version": 2,
         "owner_id": "agent-a",
         "generation": 0,
         "memories": [{
@@ -27,6 +27,7 @@ def sample_state():
         }],
         "lessons": [],
         "objectives": [],
+        "pending_proposals": [],
     }
 
 
@@ -92,6 +93,28 @@ class PrivateStateTests(unittest.TestCase):
         state["memories"][0]["trust"] = "trusted"
         with self.assertRaises(PrivateStateError):
             self.encode(state)
+
+    def test_pending_proposals_are_encrypted_and_strictly_validated(self):
+        state = sample_state()
+        state["pending_proposals"] = [{
+            "proposal_id": "p-1", "proposed_by": "mochi-agent",
+            "lesson": "Check source reliability.", "category": "research",
+            "evidence": "Untrusted excerpt.", "created_at": NOW.isoformat(),
+        }]
+        encoded = self.encode(state)
+        self.assertNotIn(b"Check source reliability.", encoded)
+        self.assertEqual(
+            decrypt_state(encoded, key=KEY, expected_key_id="test-key", now=NOW),
+            state,
+        )
+        duplicate = dict(state)
+        duplicate["pending_proposals"] = [dict(state["pending_proposals"][0]), dict(state["pending_proposals"][0])]
+        with self.assertRaises(PrivateStateError):
+            self.encode(duplicate)
+        invalid = dict(state)
+        invalid["pending_proposals"] = [dict(state["pending_proposals"][0], unexpected="field")]
+        with self.assertRaises(PrivateStateError):
+            self.encode(invalid)
 
     def test_rejects_invalid_key_and_envelope_size(self):
         with self.assertRaises(PrivateStateError):
