@@ -1,7 +1,7 @@
 """Fail-closed, owner-bound restore for MOCHI private-state snapshots.
 
-Only memories are imported in this slice. MemoryStore forces imported records
-to remain untrusted; lessons and objectives are deferred, never activated.
+Memories enter MemoryStore as untrusted. Lessons and objectives enter a
+separate quarantine inbox and are never activated by restore.
 """
 from __future__ import annotations
 
@@ -14,10 +14,11 @@ def restore_private_state_snapshot(
     snapshot: dict[str, Any],
     *,
     memory_store: Any,
+    quarantine_store: Any,
     agent_id: str,
     current_generation: int,
 ) -> dict[str, int]:
-    """Restore one agent's memories; reject owner mismatch and stale generations."""
+    """Restore one agent's memory and quarantine lessons/objectives."""
     if not isinstance(agent_id, str) or not agent_id.strip() or len(agent_id.strip()) > 128:
         raise ValueError("A valid restore agent ID is required.")
     owner = agent_id.strip()
@@ -47,8 +48,9 @@ def restore_private_state_snapshot(
         for item in clean["memories"]
     ]
     imported = memory_store.import_archive(archive) if archive else 0
+    staged = quarantine_store.stage_snapshot_records(clean)
     return {
         "memories_imported": imported,
-        "lessons_deferred": len(clean["lessons"]),
-        "objectives_deferred": len(clean["objectives"]),
+        "lessons_quarantined": staged["lessons"],
+        "objectives_quarantined": staged["objectives"],
     }
