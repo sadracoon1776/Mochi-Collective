@@ -1,6 +1,6 @@
 # MOCHI Private State Persistence Design
 
-**Status:** Design approved for implementation planning; persistence is not implemented.
+**Status:** Encrypted codec and explicit snapshot serializer implemented; artifact transport and restore integration are not implemented.
 **Reviewed:** 2026-12-15
 
 ## Purpose
@@ -106,10 +106,11 @@ A failed save must not cause a false success message. A failed restore must not 
 
 ## Rollout
 
-1. Implement the encrypted state codec and strict schema locally, with adversarial tests.
-2. Add artifact transport behind an explicit opt-in workflow input.
-3. Verify two separate manual wakes preserve only allowlisted state.
-4. Keep persistence disabled by default until the complete test suite and a manual operator verification pass.
-5. Document secret setup, rotation, artifact retention, and recovery/reset behavior.
+1. Encrypted state codec and strict schema implemented with adversarial tests.
+2. Explicit field-by-field serializer implemented for one agent's memories, accepted lessons, and current objective; cross-agent memories, pending lessons, objective proposals/history, identity, and runtime internals are excluded.
+3. Add artifact transport behind an explicit opt-in workflow input.
+4. Verify two separate manual wakes preserve only allowlisted state.
+5. Keep persistence disabled by default until the complete test suite and a manual operator verification pass.
+6. Document secret setup, rotation, artifact retention, and recovery/reset behavior.
 
 Until these steps are complete, MOCHI remains stateless between GitHub wakes.
