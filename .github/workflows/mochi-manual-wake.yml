@@ -27,6 +27,9 @@ jobs:
     name: Run one manually authorized MOCHI wake
     runs-on: ubuntu-latest
     timeout-minutes: 8
+    env:
+      MOCHI_PRIVATE_STATE_KEY: ${{ secrets.MOCHI_PRIVATE_STATE_KEY }}
+      MOCHI_PRIVATE_STATE_KEY_ID: ${{ secrets.MOCHI_PRIVATE_STATE_KEY_ID }}
     steps:
       - name: Check out MOCHI
         uses: actions/checkout@v4
@@ -40,7 +43,6 @@ jobs:
         if: env.MOCHI_PRIVATE_STATE_KEY != ''
         uses: actions/github-script@v7
         env:
-          MOCHI_PRIVATE_STATE_KEY: ${{ secrets.MOCHI_PRIVATE_STATE_KEY }}
         with:
           script: |
             const fs = require("fs");
@@ -82,7 +84,7 @@ jobs:
       - name: Extract encrypted state artifact
         if: steps.prior-state.outputs.found == 'true'
         run: |
-          unzip -p "$RUNNER_TEMP/mochi-state.zip" private-state.enc > "$RUNNER_TEMP/mochi-private-state.enc"
+          unzip -p "$RUNNER_TEMP/mochi-state.zip" mochi-private-state.enc > "$RUNNER_TEMP/mochi-private-state.enc"
           test -s "$RUNNER_TEMP/mochi-private-state.enc"
 
       - name: Run bounded wake with optional encrypted continuity
@@ -92,8 +94,6 @@ jobs:
           MOCHI_MODEL_API_KEY: ${{ secrets.MOCHI_MODEL_API_KEY }}
           MOCHI_WAKE_CYCLES: ${{ inputs.cycles }}
           MOCHI_WAKE_TASK: ${{ inputs.task }}
-          MOCHI_PRIVATE_STATE_KEY: ${{ secrets.MOCHI_PRIVATE_STATE_KEY }}
-          MOCHI_PRIVATE_STATE_KEY_ID: ${{ secrets.MOCHI_PRIVATE_STATE_KEY_ID }}
           MOCHI_PRIVATE_STATE_PATH: ${{ runner.temp }}/mochi-private-state.enc
         run: |
           python run.py wake --cycles "$MOCHI_WAKE_CYCLES" --task "$MOCHI_WAKE_TASK"
