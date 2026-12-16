@@ -53,4 +53,5 @@ def restore_private_state_snapshot(
         "memories_imported": imported,
         "lessons_quarantined": staged["lessons"],
         "objectives_quarantined": staged["objectives"],
+        "proposals_quarantined": staged["proposals"],
     }
