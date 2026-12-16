@@ -93,38 +93,34 @@ def command_status(_: argparse.Namespace) -> int:
 
 
 def command_demo(_: argparse.Namespace) -> int:
-    runtime = build_runtime()
-    demo_identity = {
-        "name": "Mochi Demo Agent",
-        "role": "runtime verification",
-        "specialization": "local demonstration",
-    }
-    known_agents = {
-        agent["agent_id"]: agent for agent in runtime.list_agents()
-    }
-    if "local-demo" not in known_agents:
+    """Run the deterministic demo with disposable state, never persistent user data."""
+    with tempfile.TemporaryDirectory(prefix="mochi-demo-") as temporary:
+        runtime = build_runtime(Path(temporary))
+        demo_identity = {
+            "name": "Mochi Demo Agent",
+            "role": "runtime verification",
+            "specialization": "local demonstration",
+        }
         runtime.introduce_agent(
             agent_id="local-demo",
             identity=demo_identity,
             declared_capabilities=["text_generation"],
         )
-    elif known_agents["local-demo"]["identity"] != demo_identity:
-        raise RuntimeError("The persisted local-demo identity does not match this demo.")
-    runtime.evaluate_agent("local-demo")  # Diagnosis informs repair; it is not an admission gate.
-    runtime.register_agent(
-        agent_id="local-demo",
-        identity=demo_identity,
-        adapter=LocalDemoAdapter(),
-        consent=True,
-        operator_authorized=True,
-    )
-    result = runtime.dispatch(
-        "local-demo",
-        "Explain the purpose of the Mochi Collective in one sentence.",
-    )
-    print(json.dumps(result, indent=2, ensure_ascii=False))
-    runtime.disconnect_agent("local-demo")
-    print("Demo complete. No external model was contacted.")
+        runtime.evaluate_agent("local-demo")  # Diagnosis is not an admission gate.
+        runtime.register_agent(
+            agent_id="local-demo",
+            identity=demo_identity,
+            adapter=LocalDemoAdapter(),
+            consent=True,
+            operator_authorized=True,
+        )
+        result = runtime.dispatch(
+            "local-demo",
+            "Explain the purpose of the Mochi Collective in one sentence.",
+        )
+        print(json.dumps(result, indent=2, ensure_ascii=False))
+        runtime.disconnect_agent("local-demo")
+    print("Demo complete. Temporary state was discarded; no external model was contacted.")
     return 0
 
 
