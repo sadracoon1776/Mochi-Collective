@@ -112,6 +112,15 @@ The gateway has exactly one permitted effect: copy an eligible quarantined lesso
 
 Public keys and reviewer permissions are supplied by the trusted host; there is no default reviewer. Protect the private signing key outside the repository, rotate/revoke keys through host configuration, and keep the nonce file in a private host-controlled location. This module verifies possession of the configured signing key, not a person's real-world identity. The caller must serialize approval operations; this file-backed implementation is not a distributed transaction or concurrency-safe remote approval service. A crash after staging but before nonce persistence is mitigated by the duplicate-source check, but concurrent processes require an external lock or transactional store. A successful gateway response means only that the lesson entered pending review, not that it was accepted.
 
+
+## Operator key registry and rotation
+
+`mochi.operator_key_registry.OperatorKeyRegistry` verifies a complete operator-key snapshot using an Ed25519 root public key pinned by the host. The root private key must remain offline and outside the repository/runtime. A signed snapshot contains a monotonically increasing revision and bounded operator entries with reviewer ID, Ed25519 public key, explicit permissions, and active/revoked status. Only the currently supported lesson-staging permission is accepted; unknown permissions fail closed. Duplicate reviewer IDs and shared public keys are rejected.
+
+Registration, permission changes, revocation, and operator-key rotation are performed by producing and signing a new complete snapshot outside MOCHI, then deploying it through a trusted host configuration path. A revoked entry must have no permissions and is excluded from the active allowlist. To rotate a reviewer's key, replace its public key in a newly signed revision; approvals signed by the old key then fail against the new snapshot. The registry module only verifies snapshots; it has no agent-callable grant, revoke, or signing operation.
+
+The host must pin the root public key and maintain a trusted minimum registry revision outside the replaceable registry file. Otherwise an attacker able to replace the file could roll back to an older, still-valid signed snapshot. Root-key rotation is an out-of-band host maintenance operation. This is key-possession authentication, not proof of a person's civil identity; the host must separately protect signing devices and authenticate the human operator before signing.
+
 ## Required tests before enabling persistence
 
 - first wake with no prior artifact;
