@@ -133,6 +133,101 @@ class TransactionalApprovalStore:
             if status is None or item["status"] == status: items.append(item)
         return items
 
+    def export_pending_proposals(self) -> list[dict[str, str]]:
+        """Export only untrusted, still-pending agent proposals for encrypted transport."""
+        with self._connect() as db:
+            rows = db.execute(
+                """SELECT lesson, category, source, evidence, created_at, proposed_by
+                FROM pending_lessons
+                WHERE origin = 'agent_proposal' AND trust = 'untrusted'
+                ORDER BY created_at, source"""
+            ).fetchall()
+        if len(rows) > 500:
+            raise ValueError("Pending proposal export exceeds its record limit.")
+        exported = []
+        prefix = "agent_proposal:"
+        for row in rows:
+            source = row["source"]
+            if not isinstance(source, str) or not source.startswith(prefix):
+                raise ValueError("Pending proposal provenance is invalid.")
+            proposed_by, separator, proposal_id = source[len(prefix):].partition(":")
+            if not separator or not proposed_by or not proposal_id or proposed_by != row["proposed_by"]:
+                raise ValueError("Pending proposal provenance is invalid.")
+            exported.append({
+                "proposal_id": proposal_id,
+                "proposed_by": proposed_by,
+                "lesson": row["lesson"],
+                "category": row["category"],
+                "evidence": row["evidence"],
+                "created_at": row["created_at"],
+            })
+        return exported
+
+    def restore_pending_proposals(self, proposals: list[dict[str, str]]) -> dict[str, int]:
+        """Restore transported proposals as untrusted pending candidates, idempotently."""
+        if not isinstance(proposals, list) or len(proposals) > 500:
+            raise ValueError("Pending proposal import exceeds its record limit.")
+        required = {"proposal_id", "proposed_by", "lesson", "category", "evidence", "created_at"}
+        seen_sources: set[str] = set()
+        clean = []
+        for item in proposals:
+            if not isinstance(item, dict) or set(item) != required:
+                raise ValueError("Pending proposal fields are invalid.")
+            if not all(isinstance(value, str) for value in item.values()):
+                raise ValueError("Pending proposal values must be text.")
+            if (not item["proposal_id"].strip() or not item["proposed_by"].strip()
+                    or not item["lesson"].strip() or not item["category"].strip()):
+                raise ValueError("Pending proposal identity and content are required.")
+            if (len(item["proposal_id"]) > 128 or len(item["proposed_by"]) > 128
+                    or len(item["lesson"]) > 20000 or len(item["category"]) > 80
+                    or len(item["evidence"]) > 5000 or len(item["created_at"]) > 40):
+                raise ValueError("Pending proposal field exceeds its limit.")
+            try:
+                created = datetime.fromisoformat(item["created_at"].replace("Z", "+00:00"))
+            except ValueError:
+                raise ValueError("Pending proposal timestamp is invalid.") from None
+            if created.tzinfo is None:
+                raise ValueError("Pending proposal timestamp must include a timezone.")
+            source = "agent_proposal:" + item["proposed_by"].strip() + ":" + item["proposal_id"].strip()
+            if source in seen_sources:
+                raise ValueError("Duplicate pending proposal in import.")
+            seen_sources.add(source)
+            clean.append((source, item, created.isoformat()))
+        imported = skipped = 0
+        db = self._connect()
+        try:
+            db.execute("BEGIN IMMEDIATE")
+            for source, item, created_at in clean:
+                existing = db.execute(
+                    "SELECT lesson, category, evidence, proposed_by FROM pending_lessons WHERE source = ?",
+                    (source,),
+                ).fetchone()
+                expected = (item["lesson"].strip(), item["category"].strip(),
+                            item["evidence"].strip(), item["proposed_by"].strip())
+                if existing is not None:
+                    actual = (existing["lesson"], existing["category"], existing["evidence"], existing["proposed_by"])
+                    if actual != expected:
+                        raise ValueError("Existing proposal source has conflicting content.")
+                    skipped += 1
+                    continue
+                db.execute(
+                    """INSERT INTO pending_lessons
+                    (lesson_id, lesson, category, source, evidence, status, created_at, reviewed_at,
+                     origin, proposed_by, trust)
+                    VALUES (?, ?, ?, ?, ?, 'pending_review', ?, NULL, 'agent_proposal', ?, 'untrusted')""",
+                    ("lesson-" + uuid.uuid4().hex[:12], expected[0], expected[1], source,
+                     expected[2], created_at, expected[3]),
+                )
+                imported += 1
+            db.execute("COMMIT")
+        except Exception:
+            if db.in_transaction:
+                db.execute("ROLLBACK")
+            raise
+        finally:
+            db.close()
+        return {"imported": imported, "skipped": skipped}
+
     def accepted_lessons(self) -> list[dict[str, Any]]:
         """Return only human-accepted lessons in the runtime prompt schema."""
         return [
