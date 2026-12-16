@@ -24,6 +24,8 @@ from mochi.core import (
     MochiRuntime,
     PersonalityEngine,
 )
+from mochi.autonomy import AutonomousAgent
+from mochi.model_provider import ModelProviderError, OpenAICompatibleAdapter
 from mochi.rehabilitation import RehabilitationManager
 from mochi.supervisor import MochiSupervisor
 
@@ -122,6 +124,54 @@ def command_demo(_: argparse.Namespace) -> int:
         runtime.disconnect_agent("local-demo")
     print("Demo complete. Temporary state was discarded; no external model was contacted.")
     return 0
+
+
+def command_wake(args: argparse.Namespace) -> int:
+    """Run a manually requested, stateless GitHub wake cycle."""
+    try:
+        adapter = OpenAICompatibleAdapter.from_environment()
+        with tempfile.TemporaryDirectory(prefix="mochi-wake-") as temporary:
+            runtime = build_runtime(Path(temporary))
+            identity = {
+                "name": "Mochi",
+                "role": "bounded autonomous collective assistant",
+                "specialization": "reviewing its own explicitly supplied runtime context",
+            }
+            runtime.introduce_agent(
+                agent_id="mochi-github-wake",
+                identity=identity,
+                declared_capabilities=["text_generation"],
+                introduction_source="manual_github_workflow_dispatch",
+            )
+            runtime.evaluate_agent("mochi-github-wake")
+            runtime.register_agent(
+                agent_id="mochi-github-wake",
+                identity=identity,
+                adapter=adapter,
+                consent=True,
+                operator_authorized=True,
+            )
+            agent = AutonomousAgent(runtime, "mochi-github-wake")
+            results = agent.run(
+                max_cycles=args.cycles,
+                interval_seconds=0,
+                task=args.task,
+            )
+            print(json.dumps({
+                "status": agent.status()["state"],
+                "cycles_completed": len(results),
+                "runtime_state": "temporary_and_discarded",
+                "model_response": "not printed to workflow logs",
+            }, indent=2))
+        return 0
+    except Exception as exc:
+        # Provider errors and model output must not leak credentials or private
+        # response content into GitHub Actions logs.
+        print(
+            "MOCHI wake failed: "
+            f"{type(exc).__name__}. No provider response or credentials were logged."
+        )
+        return 1
 
 
 def command_self_test(_: argparse.Namespace) -> int:
@@ -610,6 +660,17 @@ def make_parser() -> argparse.ArgumentParser:
 
     demo = commands.add_parser("demo", help="Run a local demonstration agent")
     demo.set_defaults(handler=command_demo)
+
+    wake = commands.add_parser("wake", help="Run a bounded, stateless model-provider cycle")
+    wake.add_argument("--cycles", type=int, choices=range(1, 4), default=1)
+    wake.add_argument(
+        "--task",
+        default=(
+            "Review the current MOCHI cycle context and suggest one small, safe next step. "
+            "Do not claim to have changed files or contacted other agents."
+        ),
+    )
+    wake.set_defaults(handler=command_wake)
 
     test = commands.add_parser("self-test", help="Run integrated foundation checks")
     test.set_defaults(handler=command_self_test)
