@@ -55,6 +55,30 @@ class TransactionalApprovalStoreTests(unittest.TestCase):
         self.assertEqual(sorted(outcomes), ["committed", "rejected"])
         self.assertEqual(len(self.store.list()), 1)
 
+    def test_agent_proposal_is_untrusted_and_pending(self):
+        item = self.store.propose_lesson(proposal_id="proposal-001", proposed_by="mochi", lesson="Check assumptions against evidence.", category="reasoning", evidence="Bounded interaction.")
+        self.assertEqual(item["status"], "pending_review")
+        self.assertEqual(item["trust"], "untrusted")
+        self.assertEqual(item["origin"], "agent_proposal")
+        self.assertEqual(self.store.accepted_lessons(), [])
+        self.assertFalse(self.store.has_nonce("proposal-001"))
+
+    def test_duplicate_agent_proposal_is_rejected(self):
+        args = dict(proposal_id="proposal-duplicate", proposed_by="mochi", lesson="A candidate lesson.")
+        self.store.propose_lesson(**args)
+        with self.assertRaises(ValueError): self.store.propose_lesson(**args)
+        self.assertEqual(len(self.store.list(status="pending_review")), 1)
+
+    def test_proposal_fields_are_bounded(self):
+        with self.assertRaises(ValueError): self.store.propose_lesson(proposal_id="too-long", proposed_by="mochi", lesson="x" * 20001)
+        with self.assertRaises(ValueError): self.store.propose_lesson(proposal_id="", proposed_by="mochi", lesson="A lesson.")
+        self.assertEqual(self.store.list(), [])
+
+    def test_proposal_needs_human_decision_before_acceptance(self):
+        item = self.store.propose_lesson(proposal_id="proposal-review", proposed_by="mochi", lesson="A proposed lesson.")
+        self.assertEqual(self.store.accepted_lessons(), [])
+        self.store.review_once(nonce="signed-review-nonce-123", reviewer_id="operator-1", lesson_id=item["lesson_id"], decision="accepted", note="Reviewed.")
+        self.assertEqual(len(self.store.accepted_lessons()), 1)
     def test_human_decision_is_recorded_once(self):
         item = self.stage()
         result = self.store.review_once(nonce="decision-nonce-012345", reviewer_id="operator-1", lesson_id=item["lesson_id"], decision="accepted", note="Reviewed.")
