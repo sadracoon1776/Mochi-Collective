@@ -55,6 +55,21 @@ class TransactionalApprovalStoreTests(unittest.TestCase):
         self.assertEqual(sorted(outcomes), ["committed", "rejected"])
         self.assertEqual(len(self.store.list()), 1)
 
+    def test_human_decision_is_recorded_once(self):
+        item = self.stage()
+        result = self.store.review_once(nonce="decision-nonce-012345", reviewer_id="operator-1", lesson_id=item["lesson_id"], decision="accepted", note="Reviewed.")
+        self.assertEqual(result["status"], "accepted")
+        self.assertEqual(self.store.list()[0]["status"], "accepted")
+        self.assertEqual(len(self.store.list(status="pending_review")), 0)
+
+    def test_second_decision_is_rejected_and_nonce_rolls_back(self):
+        item = self.stage()
+        self.store.review_once(nonce="decision-nonce-012345", reviewer_id="operator-1", lesson_id=item["lesson_id"], decision="rejected", note="Not supported.")
+        with self.assertRaises(PermissionError):
+            self.store.review_once(nonce="decision-nonce-abcdef", reviewer_id="operator-1", lesson_id=item["lesson_id"], decision="accepted", note="Changed mind.")
+        self.assertFalse(self.store.has_nonce("decision-nonce-abcdef"))
+        self.assertEqual(self.store.list()[0]["status"], "rejected")
+
     def test_invalid_content_is_rejected_before_transaction(self):
         with self.assertRaises(ValueError):
             self.store.stage_once(
