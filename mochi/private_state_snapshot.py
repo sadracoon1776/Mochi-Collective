@@ -65,6 +65,7 @@ def build_private_state_snapshot(
 
     return validate_state({
         "schema_version": SCHEMA_VERSION,
+        "owner_id": owner,
         "generation": generation,
         "memories": memories,
         "lessons": lessons,
