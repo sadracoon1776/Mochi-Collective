@@ -29,6 +29,27 @@ class PrivateStateQuarantine:
             records = [item for item in records if item.get("agent_id") == agent_id]
         return json.loads(json.dumps(records, ensure_ascii=False))
 
+
+    def export_pending_proposals(self, *, agent_id: str) -> list[dict[str, str]]:
+        """Re-serialize only untrusted quarantined proposals for encrypted continuity."""
+        exported = []
+        for item in self.list(agent_id=agent_id):
+            if (
+                item.get("record_type") != "lesson_proposal"
+                or item.get("status") != "untrusted_quarantined"
+                or item.get("trust") != "untrusted"
+            ):
+                continue
+            exported.append({
+                "proposal_id": item["record_id"],
+                "proposed_by": item["source"],
+                "lesson": item["content"],
+                "category": item["category"],
+                "evidence": item["evidence"],
+                "created_at": item["created_at"],
+            })
+        return exported
+
     def stage_snapshot_records(self, snapshot: dict[str, Any]) -> dict[str, int]:
         """Atomically stage validated lesson/objective records; duplicates are ignored."""
         from .private_state import validate_state
