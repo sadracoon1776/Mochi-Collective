@@ -1,0 +1,72 @@
+"""Explicit allowlist serializer for MOCHI private-state snapshots.
+
+Only selected records are projected into the encrypted snapshot schema. This
+module never reads the runtime directory wholesale and never serializes identity,
+permissions, adapters, approvals, audit logs, or provider responses.
+"""
+from __future__ import annotations
+
+from typing import Any
+
+from .private_state import SCHEMA_VERSION, validate_state
+
+
+def build_private_state_snapshot(
+    *,
+    memory_store: Any,
+    lesson_ledger: Any,
+    objective_store: Any,
+    agent_id: str,
+    generation: int,
+) -> dict[str, Any]:
+    """Build a bounded snapshot for one agent; all restored content is untrusted.
+
+    Memory is scoped to the requested agent. Only reviewed/accepted lessons are
+    included. Only that agent's current objective is included; proposals and
+    objective history are deliberately excluded.
+    """
+    if not isinstance(agent_id, str) or not agent_id.strip() or len(agent_id.strip()) > 128:
+        raise ValueError("A valid agent ID is required.")
+    owner = agent_id.strip()
+    if not isinstance(generation, int) or isinstance(generation, bool) or generation < 0:
+        raise ValueError("Generation must be a non-negative integer.")
+
+    memories = []
+    for item in memory_store.export_archive(agent_id=owner):
+        memories.append({
+            "record_id": item["memory_id"],
+            "source": item["source"],
+            "created_at": item["created_at"],
+            "content": item["content"],
+            # Imported and locally-authored memories are both untrusted after restore.
+            "trust": "untrusted",
+        })
+
+    lessons = []
+    for item in lesson_ledger.list(status="accepted"):
+        lessons.append({
+            "record_id": item["lesson_id"],
+            "source": item["source"],
+            "created_at": item["created_at"],
+            "content": item["lesson"],
+            "status": "accepted",
+        })
+
+    objectives = []
+    current = objective_store.current(owner)
+    if current is not None:
+        objectives.append({
+            "record_id": current.get("accepted_proposal_id") or f"{owner}-objective-{current['version']}",
+            "source": owner,
+            "created_at": current["updated_at"],
+            "content": current["objective"],
+            "status": "active_untrusted",
+        })
+
+    return validate_state({
+        "schema_version": SCHEMA_VERSION,
+        "generation": generation,
+        "memories": memories,
+        "lessons": lessons,
+        "objectives": objectives,
+    })
