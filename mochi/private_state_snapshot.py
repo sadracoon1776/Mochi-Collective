@@ -54,24 +54,6 @@ def build_private_state_snapshot(
             "status": "accepted",
         })
 
-    pending_proposals = proposal_store.export_pending_proposals() if proposal_store is not None else []
-    quarantined = (
-        quarantine_store.export_snapshot_records(agent_id=owner)
-        if quarantine_store is not None else
-        {"lessons": [], "objectives": [], "pending_proposals": []}
-    )
-    lessons.extend(quarantined["lessons"])
-    objectives.extend(quarantined["objectives"])
-    pending_proposals.extend(quarantined["pending_proposals"])
-    unique_proposals = {}
-    for proposal in pending_proposals:
-        identity = (proposal["proposed_by"], proposal["proposal_id"])
-        existing = unique_proposals.get(identity)
-        if existing is not None and existing != proposal:
-            raise ValueError("Conflicting pending proposal records cannot be snapshotted.")
-        unique_proposals[identity] = proposal
-    pending_proposals = list(unique_proposals.values())
-
     objectives = []
     current = objective_store.current(owner)
     if current is not None:
@@ -82,6 +64,38 @@ def build_private_state_snapshot(
             "content": current["objective"],
             "status": "active_untrusted",
         })
+
+    pending_proposals = proposal_store.export_pending_proposals() if proposal_store is not None else []
+    quarantined = (
+        quarantine_store.export_snapshot_records(agent_id=owner)
+        if quarantine_store is not None else
+        {"lessons": [], "objectives": [], "pending_proposals": []}
+    )
+    lessons.extend(quarantined["lessons"])
+    objectives.extend(quarantined["objectives"])
+    pending_proposals.extend(quarantined["pending_proposals"])
+
+    for collection_name, collection in (("lesson", lessons), ("objective", objectives)):
+        unique = {}
+        for record in collection:
+            record_id = record["record_id"]
+            previous = unique.get(record_id)
+            if previous is not None and previous != record:
+                raise ValueError(f"Conflicting quarantined {collection_name} records cannot be snapshotted.")
+            unique[record_id] = record
+        if collection_name == "lesson":
+            lessons = list(unique.values())
+        else:
+            objectives = list(unique.values())
+
+    unique_proposals = {}
+    for proposal in pending_proposals:
+        identity = (proposal["proposed_by"], proposal["proposal_id"])
+        existing = unique_proposals.get(identity)
+        if existing is not None and existing != proposal:
+            raise ValueError("Conflicting pending proposal records cannot be snapshotted.")
+        unique_proposals[identity] = proposal
+    pending_proposals = list(unique_proposals.values())
 
     return validate_state({
         "schema_version": SCHEMA_VERSION,
