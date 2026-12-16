@@ -14,6 +14,7 @@ class TransactionalApprovalStore:
         with self._connect() as db:
             db.execute("CREATE TABLE IF NOT EXISTS consumed_approvals (nonce TEXT PRIMARY KEY, reviewer_id TEXT NOT NULL, quarantine_id TEXT NOT NULL, consumed_at TEXT NOT NULL)")
             db.execute("CREATE TABLE IF NOT EXISTS pending_lessons (lesson_id TEXT PRIMARY KEY, lesson TEXT NOT NULL, category TEXT NOT NULL, source TEXT NOT NULL UNIQUE, evidence TEXT NOT NULL, status TEXT NOT NULL CHECK(status = 'pending_review'), created_at TEXT NOT NULL, reviewed_at TEXT)")
+            db.execute("CREATE TABLE IF NOT EXISTS lesson_decisions (lesson_id TEXT PRIMARY KEY REFERENCES pending_lessons(lesson_id), decision TEXT NOT NULL CHECK(decision IN ('accepted', 'rejected')), reviewer_id TEXT NOT NULL, note TEXT NOT NULL, decided_at TEXT NOT NULL)")
 
     def _connect(self):
         db = sqlite3.connect(str(self.path), timeout=15, isolation_level=None)
@@ -51,12 +52,56 @@ class TransactionalApprovalStore:
             db.close()
         return {"lesson_id": lesson_id, "lesson": lesson.strip(), "category": "restored_private_state", "source": source, "evidence": evidence, "status": "pending_review", "created_at": created_at, "reviewed_at": None}
 
+    def review_once(self, *, nonce: str, reviewer_id: str, lesson_id: str, decision: str, note: str) -> dict[str, Any]:
+        """Atomically consume a decision nonce and record one final human decision."""
+        if decision not in {"accepted", "rejected"}:
+            raise ValueError("Lesson decision must be accepted or rejected.")
+        if not all(isinstance(v, str) and v.strip() for v in (nonce, reviewer_id, lesson_id)):
+            raise ValueError("Decision fields must be non-empty strings.")
+        if not isinstance(note, str) or len(note) > 4000:
+            raise ValueError("Decision note is invalid.")
+        decided_at = datetime.now(timezone.utc).isoformat()
+        db = self._connect()
+        try:
+            db.execute("BEGIN IMMEDIATE")
+            if db.execute("SELECT 1 FROM pending_lessons WHERE lesson_id = ?", (lesson_id,)).fetchone() is None:
+                raise KeyError("Pending lesson was not found.")
+            db.execute("INSERT INTO consumed_approvals(nonce, reviewer_id, quarantine_id, consumed_at) VALUES (?, ?, ?, ?)", (nonce, reviewer_id, "decision:" + lesson_id, decided_at))
+            db.execute("INSERT INTO lesson_decisions(lesson_id, decision, reviewer_id, note, decided_at) VALUES (?, ?, ?, ?, ?)", (lesson_id, decision, reviewer_id, note, decided_at))
+            db.execute("COMMIT")
+        except sqlite3.IntegrityError as exc:
+            if db.in_transaction: db.execute("ROLLBACK")
+            if "consumed_approvals.nonce" in str(exc):
+                raise PermissionError("Approval has already been used.") from exc
+            if "lesson_decisions.lesson_id" in str(exc):
+                raise PermissionError("This lesson already has a final human decision.") from exc
+            raise
+        except Exception:
+            if db.in_transaction: db.execute("ROLLBACK")
+            raise
+        finally:
+            db.close()
+        return {"lesson_id": lesson_id, "status": decision, "reviewer_id": reviewer_id, "note": note, "decided_at": decided_at}
+
     def list(self, *, status: str | None = None) -> list[dict[str, Any]]:
-        if status not in (None, "pending_review"):
-            raise ValueError("Transactional approval store only contains pending lessons.")
+        if status not in {None, "pending_review", "accepted", "rejected"}:
+            raise ValueError("Unsupported lesson status.")
         with self._connect() as db:
-            rows = db.execute("SELECT * FROM pending_lessons ORDER BY created_at, lesson_id").fetchall()
-        return [dict(row) for row in rows]
+            rows = db.execute("""SELECT p.*, COALESCE(d.decision, 'pending_review') AS effective_status,
+                d.reviewer_id AS decision_reviewer, d.note AS decision_note, d.decided_at AS reviewed_at
+                FROM pending_lessons p LEFT JOIN lesson_decisions d ON d.lesson_id = p.lesson_id
+                ORDER BY p.created_at, p.lesson_id""").fetchall()
+        items = []
+        for row in rows:
+            item = dict(row)
+            item["status"] = item.pop("effective_status")
+            item["reviewer_id"] = item.pop("decision_reviewer")
+            item["decision_note"] = item.pop("decision_note")
+            if status is None or item["status"] == status: items.append(item)
+        return items
+
+    def get(self, lesson_id: str) -> dict[str, Any] | None:
+        return next((item for item in self.list() if item["lesson_id"] == lesson_id), None)
 
     def has_nonce(self, nonce: str) -> bool:
         with self._connect() as db:
