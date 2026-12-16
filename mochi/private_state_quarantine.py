@@ -37,7 +37,7 @@ class PrivateStateQuarantine:
         existing = self.list()
         known = {item.get("quarantine_id") for item in existing}
         pending: list[dict[str, Any]] = []
-        staged = {"lessons": 0, "objectives": 0}
+        staged = {"lessons": 0, "objectives": 0, "proposals": 0}
         for kind in ("lessons", "objectives"):
             for record in clean[kind]:
                 quarantine_id = f"{clean['owner_id']}:{kind}:{record['record_id']}"
@@ -58,6 +58,27 @@ class PrivateStateQuarantine:
                 pending.append(item)
                 known.add(quarantine_id)
                 staged[kind] += 1
+
+        for proposal in clean["pending_proposals"]:
+            quarantine_id = f"{clean['owner_id']}:proposals:{proposal['proposed_by']}:{proposal['proposal_id']}"
+            if quarantine_id in known:
+                continue
+            pending.append({
+                "quarantine_id": quarantine_id,
+                "agent_id": clean["owner_id"],
+                "record_type": "lesson_proposal",
+                "record_id": proposal["proposal_id"],
+                "source": proposal["proposed_by"],
+                "created_at": proposal["created_at"],
+                "content": proposal["lesson"],
+                "category": proposal["category"],
+                "evidence": proposal["evidence"],
+                "original_status": "pending_review",
+                "status": "untrusted_quarantined",
+                "trust": "untrusted",
+            })
+            known.add(quarantine_id)
+            staged["proposals"] += 1
 
         combined = existing + pending
         if len(combined) > MAX_INBOX_RECORDS:
