@@ -19,6 +19,7 @@ NOW = datetime(2026, 12, 15, 12, 0, tzinfo=timezone.utc)
 def sample_state():
     return {
         "schema_version": 1,
+        "owner_id": "agent-a",
         "generation": 0,
         "memories": [{
             "record_id": "m-1", "source": "operator", "created_at": NOW.isoformat(),
