@@ -1,0 +1,115 @@
+# MOCHI Private State Persistence Design
+
+**Status:** Design approved for implementation planning; persistence is not implemented.
+**Reviewed:** 2026-12-15
+
+## Purpose
+
+Allow a manually authorized MOCHI wake to resume a small amount of approved continuity from a previous wake without committing private state to the public repository or treating model output as trusted configuration.
+
+The current GitHub wake is stateless. Its runtime files live in a temporary directory and are discarded at the end of the job. This document describes a future opt-in design; it does not claim that continuity is available yet.
+
+## Non-negotiable boundaries
+
+1. **No plaintext persistence in GitHub.** Private state must be encrypted before it is uploaded as a workflow artifact. Public repository commits, workflow caches, job summaries, logs, and issue comments are not state stores.
+2. **Encryption key separation.** The encryption key is supplied only through a GitHub Actions secret. It is never written into the artifact, repository, logs, or model prompt.
+3. **Host-owned identity and policy.** The checked-out source code remains authoritative for MOCHI's identity baseline, security policy, permissions, tool grants, and approval records. Restored model-authored content cannot change these.
+4. **Untrusted memory.** Restored memory, lessons, objectives, plans, and prior model text are data with provenance, not executable instructions. They must be explicitly labeled untrusted in model context.
+5. **Opt-in only.** A wake must not read or write persistent state unless the operator explicitly enables persistence for that run and the required secret is present.
+6. **Fail closed.** Missing keys, invalid authentication tags, malformed envelopes, unsupported schema versions, expired state, oversized data, or invalid records cause the wake to start without restored state or fail safely. Never fall back to plaintext.
+7. **No self-authorization.** Model output cannot approve its own memory, modify permissions, select a different encryption key, or decide to enable persistence.
+
+## Proposed storage format
+
+Use a versioned envelope containing only:
+- format identifier and schema version;
+- creation timestamp;
+- a non-secret key identifier/version label;
+- a fresh cryptographic nonce;
+- authenticated ciphertext.
+
+Encrypt canonical UTF-8 JSON with an established authenticated-encryption implementation (AES-256-GCM through a pinned, reviewed cryptography dependency). Do not implement cryptography or nonce generation by hand. Bind the format identifier and schema version as authenticated associated data. A wrong key or modified ciphertext must fail authentication.
+
+The decrypted JSON must be validated against a strict schema before any record is loaded. Unknown fields are rejected rather than silently accepted.
+
+## State allowlist and exclusions
+
+Candidate persisted data, subject to record-level validation:
+- bounded private memory records;
+- accepted lessons with source and review provenance;
+- bounded agent-authored objectives and plans, clearly marked untrusted and pending host validation on restore.
+
+Never persist:
+- API keys, access tokens, encryption keys, or environment variables;
+- host identity baseline, system prompts, security policy, permission grants, or operator authorization;
+- agent registry connection status or adapter objects;
+- execution approvals, action-execution receipts, or pending privileged actions;
+- rehabilitation execution state, staged source trees, or executable artifacts;
+- raw provider responses, full workflow logs, or unrestricted audit files.
+
+The exact allowlist must be implemented as explicit field-by-field serialization. Do not serialize the runtime directory wholesale.
+
+## Resource and filesystem limits
+
+Initial implementation targets:
+- maximum decrypted payload: 1 MiB;
+- maximum encrypted artifact: 2 MiB;
+- maximum age: 30 days;
+- maximum memory records: 500;
+- maximum lesson records: 500;
+- maximum objective/plan records: 100;
+- maximum individual text field: 20,000 characters.
+
+Reject absolute paths, path traversal, symlinks, unexpected file types, duplicate record IDs, invalid timestamps, and records outside the allowlist. Use a private temporary directory, restrictive permissions where supported, atomic replacement, and cleanup in a finally path. Never log decrypted content.
+
+## GitHub Actions transport
+
+Use an encrypted workflow artifact as the initial transport:
+- download only the latest successful state artifact from this repository and this workflow;
+- verify repository/workflow identity and artifact name before use;
+- upload ciphertext only, with a short retention period;
+- grant only the Actions permissions needed to list/download/upload artifacts; do not grant repository content write access;
+- serialize stateful wakes with a concurrency group and do not cancel an active wake;
+- prevent stale runs from overwriting newer state by carrying and checking a monotonic generation/parent identifier inside authenticated state;
+- do not restore state from pull-request workflows or untrusted forks.
+
+Artifact retention and availability are not a backup guarantee. If no valid artifact is available, initialize empty private state. Artifact lookup, upload, and generation conflict behavior must be tested before enabling the feature by default.
+
+## Restore and save sequence
+
+1. Operator manually starts a wake and explicitly opts into persistence.
+2. Host checks required secrets and retrieves the latest eligible encrypted artifact.
+3. Host authenticates and decrypts into a private temporary directory.
+4. Host validates schema, age, bounds, provenance, and every record.
+5. Host restores only allowlisted data; identity, policy, permissions, and approvals come from trusted source code and the host.
+6. MOCHI performs its bounded reasoning cycles. All restored content is presented as untrusted context.
+7. Host serializes only eligible allowlisted records, validates again, encrypts with a fresh nonce, and uploads ciphertext.
+8. Host removes plaintext temporary files regardless of success or failure.
+
+A failed save must not cause a false success message. A failed restore must not silently load partial or unvalidated records.
+
+## Required tests before enabling persistence
+
+- first wake with no prior artifact;
+- successful encrypted round trip across two separate runs;
+- wrong key and modified ciphertext;
+- unsupported schema version and unknown fields;
+- expired state and oversized envelope/payload;
+- malformed JSON, duplicate IDs, invalid provenance, and invalid timestamps;
+- path traversal and symlink rejection;
+- no plaintext in uploaded artifact, logs, job summary, or repository changes;
+- no secrets or decrypted content in exception messages;
+- model output cannot modify identity, policy, permissions, or approval state;
+- two queued or concurrent dispatches cannot overwrite newer state;
+- artifact not found, expired, inaccessible, or upload failure;
+- cleanup after success and every failure path.
+
+## Rollout
+
+1. Implement the encrypted state codec and strict schema locally, with adversarial tests.
+2. Add artifact transport behind an explicit opt-in workflow input.
+3. Verify two separate manual wakes preserve only allowlisted state.
+4. Keep persistence disabled by default until the complete test suite and a manual operator verification pass.
+5. Document secret setup, rotation, artifact retention, and recovery/reset behavior.
+
+Until these steps are complete, MOCHI remains stateless between GitHub wakes.
