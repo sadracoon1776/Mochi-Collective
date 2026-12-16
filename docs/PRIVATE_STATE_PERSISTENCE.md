@@ -12,7 +12,8 @@ The current GitHub wake is stateless. Its runtime files live in a temporary dire
 ## Non-negotiable boundaries
 
 1. **No plaintext persistence in GitHub.** Private state must be encrypted before it is uploaded as a workflow artifact. Public repository commits, workflow caches, job summaries, logs, and issue comments are not state stores.
-2. **Owner binding.** Each authenticated snapshot names one exact agent owner; restore rejects a different target agent.\n3. **Encryption key separation.** The encryption key is supplied only through a GitHub Actions secret. It is never written into the artifact, repository, logs, or model prompt.
+2. **Owner binding.** Each authenticated snapshot names one exact agent owner; restore rejects a different target agent.
+3. **Encryption key separation.** The encryption key is supplied only through a GitHub Actions secret. It is never written into the artifact, repository, logs, or model prompt.
 4. **Host-owned identity and policy.** The checked-out source code remains authoritative for MOCHI's identity baseline, security policy, permissions, tool grants, and approval records. Restored model-authored content cannot change these.
 5. **Untrusted memory.** Restored memory, lessons, objectives, plans, and prior model text are data with provenance, not executable instructions. They must be explicitly labeled untrusted in model context.
 6. **Opt-in only.** A wake must not read or write persistent state unless the operator explicitly enables persistence for that run and the required secret is present.
