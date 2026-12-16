@@ -156,6 +156,11 @@ The signed approval payload includes the SHA-256 digest of the exact quarantined
 Until these steps are complete, MOCHI remains stateless between GitHub wakes.
 
 
+## Agent-authored lesson proposals
+
+The transactional store exposes `propose_lesson` for agent-authored learning candidates. Each proposal is stored with origin `agent_proposal`, the supplied author label, and trust `untrusted`. The source key makes repeated submissions with the same author and proposal ID fail rather than create duplicates. Proposal IDs, author labels, lesson text, category, and evidence are bounded.
+
+Proposal creation does not consume an operator approval nonce, create a human decision, or add the lesson to runtime prompt context. The proposal API does not accept a status or trust argument: every proposal is pending and untrusted. Only the existing authenticated Ed25519 human decision gateway can accept or reject it. The author label is provenance supplied by the caller, not authenticated agent identity. A successful proposal call means only that a candidate was stored for review.
 ## Authenticated lesson learning integration
 
 `MochiRuntime` can receive an explicit `approved_lesson_store` backed by `TransactionalApprovalStore`. At prompt construction, the runtime reads only records whose effective status is `accepted` from that store. Pending and rejected lessons are never included. The original quarantine item is not executed or rewritten; the accepted lesson is supplied as bounded text context, with its source and reviewer metadata retained by the store.
