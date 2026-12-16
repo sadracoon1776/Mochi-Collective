@@ -30,6 +30,36 @@ class PrivateStateQuarantine:
         return json.loads(json.dumps(records, ensure_ascii=False))
 
 
+
+    def export_snapshot_records(self, *, agent_id: str) -> dict[str, list[dict[str, str]]]:
+        """Return quarantined review candidates in the encrypted snapshot schema."""
+        records = self.list(agent_id=agent_id)
+        result: dict[str, list[dict[str, str]]] = {
+            "lessons": [], "objectives": [], "pending_proposals": []
+        }
+        for item in records:
+            if item.get("status") != "untrusted_quarantined" or item.get("trust") != "untrusted":
+                continue
+            if item.get("record_type") == "lesson":
+                result["lessons"].append({
+                    "record_id": item["record_id"], "source": item["source"],
+                    "created_at": item["created_at"], "content": item["content"],
+                    "status": "accepted",
+                })
+            elif item.get("record_type") == "objective":
+                result["objectives"].append({
+                    "record_id": item["record_id"], "source": item["source"],
+                    "created_at": item["created_at"], "content": item["content"],
+                    "status": "active_untrusted",
+                })
+            elif item.get("record_type") == "lesson_proposal":
+                result["pending_proposals"].append({
+                    "proposal_id": item["record_id"], "proposed_by": item["source"],
+                    "lesson": item["content"], "category": item["category"],
+                    "evidence": item["evidence"], "created_at": item["created_at"],
+                })
+        return result
+
     def export_pending_proposals(self, *, agent_id: str) -> list[dict[str, str]]:
         """Re-serialize only untrusted quarantined proposals for encrypted continuity."""
         exported = []
