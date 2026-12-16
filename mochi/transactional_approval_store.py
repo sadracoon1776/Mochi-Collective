@@ -15,6 +15,10 @@ class TransactionalApprovalStore:
             db.execute("CREATE TABLE IF NOT EXISTS consumed_approvals (nonce TEXT PRIMARY KEY, reviewer_id TEXT NOT NULL, quarantine_id TEXT NOT NULL, consumed_at TEXT NOT NULL)")
             db.execute("CREATE TABLE IF NOT EXISTS pending_lessons (lesson_id TEXT PRIMARY KEY, lesson TEXT NOT NULL, category TEXT NOT NULL, source TEXT NOT NULL UNIQUE, evidence TEXT NOT NULL, status TEXT NOT NULL CHECK(status = 'pending_review'), created_at TEXT NOT NULL, reviewed_at TEXT)")
             db.execute("CREATE TABLE IF NOT EXISTS lesson_decisions (lesson_id TEXT PRIMARY KEY REFERENCES pending_lessons(lesson_id), decision TEXT NOT NULL CHECK(decision IN ('accepted', 'rejected')), reviewer_id TEXT NOT NULL, note TEXT NOT NULL, decided_at TEXT NOT NULL)")
+            columns = {row["name"] for row in db.execute("PRAGMA table_info(pending_lessons)")}
+            for name, declaration in (("origin", "TEXT NOT NULL DEFAULT 'operator_approval'"), ("proposed_by", "TEXT NOT NULL DEFAULT 'operator'"), ("trust", "TEXT NOT NULL DEFAULT 'untrusted'")):
+                if name not in columns:
+                    db.execute(f"ALTER TABLE pending_lessons ADD COLUMN {name} {declaration}")
 
     def _connect(self):
         db = sqlite3.connect(str(self.path), timeout=15, isolation_level=None)
@@ -52,6 +56,35 @@ class TransactionalApprovalStore:
             db.close()
         return {"lesson_id": lesson_id, "lesson": lesson.strip(), "category": "restored_private_state", "source": source, "evidence": evidence, "status": "pending_review", "created_at": created_at, "reviewed_at": None}
 
+    def propose_lesson(self, *, proposal_id: str, proposed_by: str, lesson: str, category: str = "general", evidence: str = "") -> dict[str, Any]:
+        """Stage an agent-authored lesson as untrusted; this never authorizes it."""
+        if not all(isinstance(v, str) and v.strip() for v in (proposal_id, proposed_by, lesson, category)):
+            raise ValueError("Proposal ID, author, lesson, and category are required.")
+        if not isinstance(evidence, str):
+            raise ValueError("Proposal evidence must be text.")
+        if len(proposal_id) > 128 or len(proposed_by) > 128:
+            raise ValueError("Proposal identity fields exceed their limit.")
+        if len(lesson) > 20000 or len(category) > 80 or len(evidence) > 5000:
+            raise ValueError("Proposal content exceeds its limit.")
+        source = "agent_proposal:" + proposed_by.strip() + ":" + proposal_id.strip()
+        lesson_id = "lesson-" + uuid.uuid4().hex[:12]
+        created_at = datetime.now(timezone.utc).isoformat()
+        db = self._connect()
+        try:
+            db.execute("BEGIN IMMEDIATE")
+            db.execute("INSERT INTO pending_lessons(lesson_id, lesson, category, source, evidence, status, created_at, reviewed_at, origin, proposed_by, trust) VALUES (?, ?, ?, ?, ?, 'pending_review', ?, NULL, 'agent_proposal', ?, 'untrusted')", (lesson_id, lesson.strip(), category.strip(), source, evidence.strip(), created_at, proposed_by.strip()))
+            db.execute("COMMIT")
+        except sqlite3.IntegrityError as exc:
+            if db.in_transaction: db.execute("ROLLBACK")
+            if "pending_lessons.source" in str(exc):
+                raise ValueError("This proposal has already been submitted.") from exc
+            raise
+        except Exception:
+            if db.in_transaction: db.execute("ROLLBACK")
+            raise
+        finally:
+            db.close()
+        return {"lesson_id": lesson_id, "lesson": lesson.strip(), "category": category.strip(), "source": source, "evidence": evidence.strip(), "status": "pending_review", "created_at": created_at, "reviewed_at": None, "origin": "agent_proposal", "proposed_by": proposed_by.strip(), "trust": "untrusted"}
     def review_once(self, *, nonce: str, reviewer_id: str, lesson_id: str, decision: str, note: str) -> dict[str, Any]:
         """Atomically consume a decision nonce and record one final human decision."""
         if decision not in {"accepted", "rejected"}:
