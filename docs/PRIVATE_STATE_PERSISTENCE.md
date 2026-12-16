@@ -103,6 +103,15 @@ Review recommendations and later human responses can be recorded with `mochi.pri
 
 Review events retain the supplied evidence IDs, sources, stances, summaries, recommendation, and reviewer label. Human-decision events are separate and record `agree_keep`, `agree_reject`, `disagree`, or `defer`, with an optional note. Appending a human-decision event records what the caller says happened; it does not authenticate the reviewer or authorize a promotion. The hash chain is tamper-evident, not a digital signature: it does not prove authorship or prevent an attacker who can rewrite the entire file from rebuilding the chain. Events never modify quarantine candidates, lesson status, or active objectives.
 
+
+## Authenticated approval gateway
+
+`mochi.private_state_approval.PrivateStateApprovalGateway` verifies Ed25519 signatures against an operator-configured public-key allowlist and checks an explicit permission (`quarantine.lesson.stage_for_review`). The signed, canonical payload is bound to one quarantine ID, action, reviewer ID, nonce, issue/expiry timestamps, and note. Approval windows are limited to five minutes; used nonces are persisted to reject replay.
+
+The gateway has exactly one permitted effect: copy an eligible quarantined lesson into the existing lesson ledger with status `pending_review`. The quarantine record remains intact and untrusted. The gateway cannot accept the lesson, activate an objective, change agent identity, alter permissions, or authorize arbitrary actions. Objectives are not promotable through this interface.
+
+Public keys and reviewer permissions are supplied by the trusted host; there is no default reviewer. Protect the private signing key outside the repository, rotate/revoke keys through host configuration, and keep the nonce file in a private host-controlled location. This module verifies possession of the configured signing key, not a person's real-world identity. The caller must serialize approval operations; this file-backed implementation is not a distributed transaction or concurrency-safe remote approval service. A crash after staging but before nonce persistence is mitigated by the duplicate-source check, but concurrent processes require an external lock or transactional store. A successful gateway response means only that the lesson entered pending review, not that it was accepted.
+
 ## Required tests before enabling persistence
 
 - first wake with no prior artifact;
