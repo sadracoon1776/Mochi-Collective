@@ -1,6 +1,6 @@
 # MOCHI Private State Persistence Design
 
-**Status:** Encrypted codec, owner-bound snapshot serializer, and untrusted-memory restore slice implemented; artifact transport and lesson/objective restore are not implemented.
+**Status:** Encrypted codec, owner-bound snapshot serializer, untrusted-memory restore, and lesson/objective quarantine implemented; artifact transport is not implemented.
 **Reviewed:** 2026-12-15
 
 ## Purpose
