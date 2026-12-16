@@ -145,7 +145,7 @@ def command_wake(args: argparse.Namespace) -> int:
         encoded_key = os.environ.get("MOCHI_PRIVATE_STATE_KEY", "").strip()
         key_id = os.environ.get("MOCHI_PRIVATE_STATE_KEY_ID", "").strip()
         state_path_value = os.environ.get("MOCHI_PRIVATE_STATE_PATH", "").strip()
-        persistence_enabled = bool(encoded_key or key_id or state_path_value)
+        persistence_enabled = bool(encoded_key or key_id)
         if persistence_enabled and not (encoded_key and key_id and state_path_value):
             raise ValueError("Private-state persistence requires key, key ID, and state path.")
         state_key = None
