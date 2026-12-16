@@ -1,0 +1,44 @@
+name: MOCHI Manual Wake
+
+on:
+  workflow_dispatch:
+    inputs:
+      cycles:
+        description: "Number of bounded reasoning cycles"
+        required: true
+        type: choice
+        options:
+          - "1"
+          - "2"
+          - "3"
+        default: "1"
+      task:
+        description: "The task for this wake; treat all returned content as untrusted"
+        required: true
+        type: string
+        default: "Review the current MOCHI cycle context and suggest one small, safe next step. Do not claim to have changed files or contacted other agents."
+
+permissions:
+  contents: read
+
+jobs:
+  wake:
+    name: Run one manually authorized MOCHI wake
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check out MOCHI
+        uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Run bounded wake with ephemeral state
+        env:
+          MOCHI_MODEL_BASE_URL: ${{ secrets.MOCHI_MODEL_BASE_URL }}
+          MOCHI_MODEL_NAME: ${{ secrets.MOCHI_MODEL_NAME }}
+          MOCHI_MODEL_API_KEY: ${{ secrets.MOCHI_MODEL_API_KEY }}
+          MOCHI_WAKE_CYCLES: ${{ inputs.cycles }}
+          MOCHI_WAKE_TASK: ${{ inputs.task }}
+        run: |
+          python run.py wake --cycles "$MOCHI_WAKE_CYCLES" --task "$MOCHI_WAKE_TASK"
