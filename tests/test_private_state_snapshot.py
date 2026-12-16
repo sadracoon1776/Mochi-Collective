@@ -6,6 +6,7 @@ from pathlib import Path
 from mochi.core import LessonLedger, MemoryStore
 from mochi.objectives import ObjectiveStore
 from mochi.private_state_snapshot import build_private_state_snapshot
+from mochi.private_state_quarantine import PrivateStateQuarantine
 from mochi.transactional_approval_store import TransactionalApprovalStore
 
 
@@ -84,6 +85,41 @@ class PrivateStateSnapshotTests(unittest.TestCase):
         self.assertEqual(len(snapshot["pending_proposals"]), 1)
         self.assertEqual(snapshot["pending_proposals"][0]["proposal_id"], "proposal-1")
         self.assertNotIn("Already accepted.", repr(snapshot))
+
+
+    def test_quarantined_records_survive_another_snapshot_without_promotion(self):
+        inbox = PrivateStateQuarantine(Path(self.temp.name) / "quarantine.json")
+        from datetime import datetime, timezone
+        timestamp = datetime.now(timezone.utc).isoformat()
+        prior = {
+            "schema_version": 2, "owner_id": "agent-a", "generation": 1,
+            "memories": [],
+            "lessons": [{
+                "record_id": "lesson-old", "source": "operator",
+                "created_at": timestamp, "content": "Review this carefully.",
+                "status": "accepted",
+            }],
+            "objectives": [{
+                "record_id": "objective-old", "source": "agent-a",
+                "created_at": timestamp, "content": "Continue cautiously.",
+                "status": "active_untrusted",
+            }],
+            "pending_proposals": [{
+                "proposal_id": "proposal-old", "proposed_by": "agent-a",
+                "lesson": "Check evidence.", "category": "reasoning",
+                "evidence": "Untrusted source excerpt.", "created_at": timestamp,
+            }],
+        }
+        inbox.stage_snapshot_records(prior)
+        next_snapshot = build_private_state_snapshot(
+            memory_store=self.memory, lesson_ledger=self.lessons,
+            objective_store=self.objectives, proposal_store=self.proposals,
+            quarantine_store=inbox, agent_id="agent-a", generation=2,
+        )
+        self.assertEqual([item["record_id"] for item in next_snapshot["lessons"]], ["lesson-old"])
+        self.assertEqual([item["record_id"] for item in next_snapshot["objectives"]], ["objective-old"])
+        self.assertEqual([item["proposal_id"] for item in next_snapshot["pending_proposals"]], ["proposal-old"])
+        self.assertEqual(inbox.list(agent_id="agent-a")[0]["trust"], "untrusted")
 
     def test_empty_agent_snapshot_is_valid_and_does_not_export_other_agents(self):
         self.memory.remember("Other agent note", agent_id="agent-b")
