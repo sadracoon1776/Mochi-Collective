@@ -1,5 +1,6 @@
 """Tests for authenticated, narrowly scoped quarantine approval."""
 import base64
+import hashlib
 import tempfile
 import unittest
 from datetime import datetime, timedelta, timezone
@@ -8,7 +9,7 @@ from pathlib import Path
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
-from mochi.core import LessonLedger
+from mochi.transactional_approval_store import TransactionalApprovalStore
 from mochi.private_state_approval import (
     ACTION, PrivateStateApprovalGateway, canonical_approval_payload,
 )
@@ -20,7 +21,7 @@ class PrivateStateApprovalTests(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory()
         root = Path(self.temp.name)
         self.quarantine = PrivateStateQuarantine(root / "quarantine.json")
-        self.ledger = LessonLedger(root / "lessons.json")
+        self.approval_store = TransactionalApprovalStore(root / "approvals.sqlite3")
         self.quarantine.stage_snapshot_records({
             "schema_version": 1, "owner_id": "agent-a", "generation": 1,
             "memories": [],
@@ -42,10 +43,9 @@ class PrivateStateApprovalTests(unittest.TestCase):
         )
         self.gateway = PrivateStateApprovalGateway(
             quarantine=self.quarantine,
-            lesson_ledger=self.ledger,
+            approval_store=self.approval_store,
             reviewer_public_keys={"operator-1": base64.b64encode(public).decode()},
             reviewer_permissions={"operator-1": [ACTION]},
-            nonce_path=root / "used_nonces.json",
         )
         self.now = datetime(2026, 12, 15, 12, 0, tzinfo=timezone.utc)
 
@@ -61,6 +61,7 @@ class PrivateStateApprovalTests(unittest.TestCase):
             "issued_at": self.now.isoformat(),
             "expires_at": (self.now + timedelta(minutes=4)).isoformat(),
             "note": "Stage for independent review.",
+            "candidate_sha256": hashlib.sha256("A restored lesson.".encode()).hexdigest(),
         }
         payload.update(overrides)
         signature = self.private_key.sign(canonical_approval_payload(payload))
@@ -71,8 +72,9 @@ class PrivateStateApprovalTests(unittest.TestCase):
         result = self.gateway.stage_lesson_for_review(payload, signature, now=self.now)
         self.assertEqual(result["status"], "pending_review")
         self.assertFalse(result["lesson_accepted"])
-        self.assertEqual(self.ledger.list()[0]["status"], "pending_review")
+        self.assertEqual(self.approval_store.list()[0]["status"], "pending_review")
         self.assertEqual(len(self.quarantine.list()), 2)
+        self.assertTrue(self.approval_store.has_nonce(payload["nonce"]))
 
     def test_replay_is_rejected(self):
         payload, signature = self.signed()
