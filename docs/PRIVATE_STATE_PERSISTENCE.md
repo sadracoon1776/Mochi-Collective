@@ -193,3 +193,10 @@ Proposal creation does not consume an operator approval nonce, create a human de
 For safety, legacy JSON `LessonLedger` entries are no longer injected into model prompts by the runtime. The legacy review API accepts a caller-supplied authorization boolean, which is not authentication. Existing legacy records remain stored but must be re-reviewed through a trusted authenticated workflow before they can influence model context. If no authenticated lesson store is configured, the runtime supplies no accepted lessons.
 
 This is prompt-context learning, not model-weight training. A lesson may inform a response but cannot change identity, permissions, runtime code, or policy. Treat accepted lesson text as reviewed guidance, not executable instructions; provider output and quoted content remain untrusted.
+
+
+## Encrypted snapshot file handling
+
+`mochi.private_state_file.write_encrypted_snapshot` encrypts a validated snapshot before writing it, then atomically replaces the target with a ciphertext-only file. On POSIX systems the file is restricted to owner read/write permissions. Temporary files are created in the destination directory and removed on failure. The matching `read_encrypted_snapshot` rejects symlinks, non-regular files, and oversized inputs before authenticating and validating the decrypted state. Decrypted content is returned in memory only; this helper does not log it or create plaintext files.
+
+This is a local file primitive, not GitHub artifact transport. It does not read secrets from the environment, choose a key, download or upload artifacts, or enable persistence in the manual wake workflow. The workflow remains stateless until a separately reviewed transport integration is implemented and tested.
