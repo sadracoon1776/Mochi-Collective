@@ -84,7 +84,10 @@ def command_start(_: argparse.Namespace) -> int:
 
 
 def command_status(_: argparse.Namespace) -> int:
-    runtime = build_runtime()
+    # Status is read-only: construct disposable stores so inspection never
+    # creates or mutates the persistent ./data directory.
+    with tempfile.TemporaryDirectory(prefix="mochi-status-") as temporary:
+        runtime = build_runtime(Path(temporary))
     print("MOCHI COLLECTIVE :: READY")
     print(f"Protocol: {MachineProtocol.create('STATUS', sender='mochi', recipient='local-runtime')['protocol']}")
     agents = runtime.list_agents()
