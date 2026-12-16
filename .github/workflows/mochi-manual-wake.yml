@@ -1,6 +1,10 @@
-name: MOCHI Manual Wake
+name: MOCHI Bounded Wake
 
 on:
+  # One opt-in scheduled wake per day. Disabled unless the repository variable
+  # MOCHI_SCHEDULED_WAKE_ENABLED is explicitly set to the string 'true'.
+  schedule:
+    - cron: "17 9 * * *"
   workflow_dispatch:
     inputs:
       cycles:
@@ -29,7 +33,8 @@ concurrency:
 
 jobs:
   wake:
-    name: Run one manually authorized MOCHI wake
+    if: github.event_name != 'schedule' || vars.MOCHI_SCHEDULED_WAKE_ENABLED == 'true'
+    name: Run one bounded, operator-configured MOCHI wake
     runs-on: ubuntu-latest
     timeout-minutes: 8
     env:
@@ -96,8 +101,8 @@ jobs:
           MOCHI_MODEL_BASE_URL: ${{ secrets.MOCHI_MODEL_BASE_URL }}
           MOCHI_MODEL_NAME: ${{ secrets.MOCHI_MODEL_NAME }}
           MOCHI_MODEL_API_KEY: ${{ secrets.MOCHI_MODEL_API_KEY }}
-          MOCHI_WAKE_CYCLES: ${{ inputs.cycles }}
-          MOCHI_WAKE_TASK: ${{ inputs.task }}
+          MOCHI_WAKE_CYCLES: ${{ inputs.cycles || '1' }}
+          MOCHI_WAKE_TASK: ${{ inputs.task || 'Review the current MOCHI cycle context and suggest one small, safe next step. Do not claim to have changed files or contacted other agents.' }}
           MOCHI_PRIVATE_STATE_PATH: ${{ runner.temp }}/mochi-private-state.enc
         run: |
           python run.py wake --cycles "$MOCHI_WAKE_CYCLES" --task "$MOCHI_WAKE_TASK"
