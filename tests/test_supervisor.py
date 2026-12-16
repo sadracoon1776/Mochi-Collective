@@ -93,6 +93,13 @@ class SupervisorTests(unittest.TestCase):
         self.assertEqual(len(memories), 1)
         self.assertIn(observations[0]["observation_id"], memories[0]["content"])
 
+    def test_observations_are_stored_beside_the_runtime_not_in_global_data(self) -> None:
+        """The gateway must honor the runtime's configured data folder."""
+        store_path = Path(self.supervisor.gateway.store.path).resolve()
+        media_path = Path(self.supervisor.gateway.store.media_dir).resolve()
+        self.assertEqual(store_path.parent, self.folder.resolve())
+        self.assertEqual(media_path.parent, self.folder.resolve())
+
     def test_adapter_registration_requires_consent_and_explicit_enablement(self) -> None:
         adapter = FakeCameraAdapter()
         with self.assertRaises(PermissionError):

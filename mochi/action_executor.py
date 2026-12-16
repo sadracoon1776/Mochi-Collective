@@ -97,7 +97,21 @@ class ExecutionApprovalStore:
         with self._lock:
             records = self._load()
             if len(records) >= MAX_AUDIT_RECORDS:
-                raise ValueError("Execution approval store has reached its record limit.")
+                # Only known terminal states are safe to prune. Preserve active,
+                # malformed, and unknown-status records for accountability.
+                terminal = {"consumed", "expired", "revoked"}
+                excess = len(records) - MAX_AUDIT_RECORDS + 1
+                kept = []
+                for existing in records:
+                    if excess > 0 and existing.get("status") in terminal:
+                        excess -= 1
+                        continue
+                    kept.append(existing)
+                if excess > 0:
+                    raise ValueError(
+                        "Execution approval store is full of active or unrecognized records."
+                    )
+                records = kept
             records.append(record)
             atomic_json_write(self.path, records)
         return dict(record)
@@ -140,7 +154,10 @@ class BoundedActionExecutor:
         if not isinstance(proposal_id, str) or not proposal_id or not isinstance(approval_id, str) or not approval_id:
             raise ValueError("Proposal and approval identifiers are required.")
 
-        with self._lock:
+        # issue() rewrites the same approval file under this lock. Holding it
+        # across the read-modify-write prevents a concurrent issue from being lost.
+        # Lock order is always executor lock, then approval-store lock.
+        with self._lock, self.approvals._lock:
             proposals = self.proposals._load()
             proposal = next((x for x in proposals if x.get("proposal_id") == proposal_id), None)
             if proposal is None:
@@ -171,6 +188,12 @@ class BoundedActionExecutor:
                     self._reject(proposal_id, approval_id, "Execution approval has expired.")
             except (KeyError, TypeError, ValueError):
                 self._reject(proposal_id, approval_id, "Execution approval has an invalid expiry.")
+
+            # Reserve space for both the started record and one terminal record
+            # before consuming the one-shot approval.
+            audit_records = read_json(self.audit_path, [])
+            if not isinstance(audit_records, list) or len(audit_records) + 2 > MAX_AUDIT_RECORDS:
+                raise ValueError("Execution audit store is invalid or full; rotate it before executing.")
 
             # Consume before performing the operation. A crash cannot make the
             # same approval reusable; interrupted executions require new review.
