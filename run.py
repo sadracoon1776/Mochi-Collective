@@ -16,6 +16,7 @@ import json
 import os
 import tempfile
 import time
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
@@ -34,6 +35,7 @@ from mochi.private_state_file import read_encrypted_snapshot, write_encrypted_sn
 from mochi.private_state_snapshot import build_private_state_snapshot
 from mochi.private_state_restore import restore_private_state_snapshot
 from mochi.private_state_quarantine import PrivateStateQuarantine
+from mochi.wake_report import build_wake_report, write_wake_report
 from mochi.rehabilitation import RehabilitationManager
 from mochi.supervisor import MochiSupervisor
 
@@ -140,6 +142,7 @@ def command_demo(_: argparse.Namespace) -> int:
 
 def command_wake(args: argparse.Namespace) -> int:
     """Run a bounded wake; encrypted continuity is enabled only by explicit secrets."""
+    started_at = datetime.now(timezone.utc).isoformat()
     try:
         adapter = OpenAICompatibleAdapter.from_environment()
         encoded_key = os.environ.get("MOCHI_PRIVATE_STATE_KEY", "").strip()
@@ -221,13 +224,37 @@ def command_wake(args: argparse.Namespace) -> int:
                     state_path, snapshot, key=state_key, key_id=key_id,
                 )
 
-            print(json.dumps({
-                "status": agent.status()["state"],
-                "cycles_completed": len(results),
-                "runtime_state": "encrypted_snapshot_saved" if persistence_enabled else "temporary_and_discarded",
-                "restored_untrusted_records": report,
-                "model_response": "not printed to workflow logs",
-            }, indent=2))
+            event = os.environ.get("GITHUB_EVENT_NAME", "local")
+            task_kind = (
+                "scheduled_review" if event == "schedule"
+                else "operator_supplied_review" if event == "workflow_dispatch"
+                else "local_review" if event == "local"
+                else "unknown"
+            )
+            pending_proposals = len(
+                runtime.approved_lesson_store.export_pending_proposals()
+            )
+            wake_report = build_wake_report(
+                status="completed",
+                started_at=started_at,
+                finished_at=datetime.now(timezone.utc).isoformat(),
+                run_id=os.environ.get("GITHUB_RUN_ID"),
+                event=event,
+                task_kind=task_kind,
+                cycles_requested=args.cycles,
+                cycles_completed=len(results),
+                runtime_state=(
+                    "encrypted_snapshot_saved"
+                    if persistence_enabled else "temporary_and_discarded"
+                ),
+                restored_untrusted_records=report,
+                pending_learning_proposals=pending_proposals,
+            )
+            report_path = os.environ.get("MOCHI_WAKE_REPORT_PATH", "").strip()
+            if report_path:
+                write_wake_report(report_path, wake_report)
+
+            print(json.dumps(wake_report, indent=2))
         return 0
     except Exception as exc:
         # Provider errors and model output must not leak credentials or private
