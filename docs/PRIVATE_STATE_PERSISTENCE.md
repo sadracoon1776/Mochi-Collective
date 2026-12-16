@@ -121,6 +121,13 @@ Registration, permission changes, revocation, and operator-key rotation are perf
 
 The host must pin the root public key and maintain a trusted minimum registry revision outside the replaceable registry file. Otherwise an attacker able to replace the file could roll back to an older, still-valid signed snapshot. Root-key rotation is an out-of-band host maintenance operation. This is key-possession authentication, not proof of a person's civil identity; the host must separately protect signing devices and authenticate the human operator before signing.
 
+
+## Transactional approval staging
+
+Approval consumption and pending-lesson staging now use `mochi.transactional_approval_store.TransactionalApprovalStore`, backed by SQLite. A single `BEGIN IMMEDIATE` transaction inserts both the one-time nonce and pending lesson. Unique constraints reject replay and duplicate quarantine sources; if either insert fails, both writes roll back. Concurrent attempts are serialized by SQLite's write transaction and database constraints.
+
+The signed approval payload includes the SHA-256 digest of the exact quarantined lesson content, preventing a valid approval from being redirected to different text under the same quarantine ID. The staged record remains `pending_review`; this does not accept the lesson or activate objectives. The transactional store is a separate pending-review store, not an automatic migration of the legacy JSON LessonLedger. Keep its database on a trusted local filesystem with appropriate operating-system access controls and backups. SQLite transactions protect database consistency, not a compromised host, malicious filesystem administrator, or a database copied and rewritten by an attacker.
+
 ## Required tests before enabling persistence
 
 - first wake with no prior artifact;
