@@ -45,7 +45,7 @@ class PrivateStateApprovalTests(unittest.TestCase):
             quarantine=self.quarantine,
             approval_store=self.approval_store,
             reviewer_public_keys={"operator-1": base64.b64encode(public).decode()},
-            reviewer_permissions={"operator-1": [ACTION]},
+            reviewer_permissions={"operator-1": [ACTION, "quarantine.lesson.accept", "quarantine.lesson.reject"]},
         )
         self.now = datetime(2026, 12, 15, 12, 0, tzinfo=timezone.utc)
 
@@ -75,6 +75,44 @@ class PrivateStateApprovalTests(unittest.TestCase):
         self.assertEqual(self.approval_store.list()[0]["status"], "pending_review")
         self.assertEqual(len(self.quarantine.list()), 2)
         self.assertTrue(self.approval_store.has_nonce(payload["nonce"]))
+
+    def signed_decision(self, lesson_id, action="quarantine.lesson.accept", **overrides):
+        import json
+        payload = {
+            "reviewer_id": "operator-1", "lesson_id": lesson_id, "action": action,
+            "nonce": "decision-nonce-012345", "issued_at": self.now.isoformat(),
+            "expires_at": (self.now + timedelta(minutes=4)).isoformat(),
+            "note": "Reviewed by an authorized human.",
+            "lesson_sha256": hashlib.sha256("A restored lesson.".encode()).hexdigest(),
+        }
+        payload.update(overrides)
+        canonical = json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode()
+        return payload, base64.b64encode(self.private_key.sign(canonical)).decode()
+
+    def test_signed_human_acceptance_is_recorded(self):
+        staged = self.gateway.stage_lesson_for_review(*self.signed(), now=self.now)
+        payload, signature = self.signed_decision(staged["lesson_id"])
+        result = self.gateway.review_lesson(payload, signature, now=self.now)
+        self.assertEqual(result["status"], "accepted")
+        self.assertTrue(result["decision_authenticated"])
+        self.assertEqual(self.approval_store.list()[0]["status"], "accepted")
+
+    def test_signed_human_rejection_is_recorded(self):
+        staged = self.gateway.stage_lesson_for_review(*self.signed(), now=self.now)
+        payload, signature = self.signed_decision(staged["lesson_id"], action="quarantine.lesson.reject", nonce="decision-nonce-reject-12345")
+        result = self.gateway.review_lesson(payload, signature, now=self.now)
+        self.assertEqual(result["status"], "rejected")
+
+    def test_decision_requires_permission_and_exact_content(self):
+        staged = self.gateway.stage_lesson_for_review(*self.signed(), now=self.now)
+        payload, signature = self.signed_decision(staged["lesson_id"])
+        self.gateway.reviewer_permissions["operator-1"] = [ACTION]
+        with self.assertRaises(PermissionError):
+            self.gateway.review_lesson(payload, signature, now=self.now)
+        self.gateway.reviewer_permissions["operator-1"] = [ACTION, "quarantine.lesson.accept"]
+        payload, signature = self.signed_decision(staged["lesson_id"], lesson_sha256="0" * 64, nonce="decision-nonce-wronghash")
+        with self.assertRaises(PermissionError):
+            self.gateway.review_lesson(payload, signature, now=self.now)
 
     def test_replay_is_rejected(self):
         payload, signature = self.signed()
