@@ -100,7 +100,7 @@ def write_wake_report(path: str | Path, report: dict[str, Any]) -> None:
         raise ValueError("Invalid wake report schema.")
     destination = Path(path)
     destination.parent.mkdir(parents=True, exist_ok=True)
-    payload = (json.dumps(report, sort_keys=True, indent=2) + "\\n").encode("utf-8")
+    payload = (json.dumps(report, sort_keys=True, indent=2) + "\n").encode("utf-8")
     temporary_path: str | None = None
     try:
         with tempfile.NamedTemporaryFile(
