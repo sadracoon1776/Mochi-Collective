@@ -3,6 +3,9 @@
 Adapters are supplied by the trusted host integration. This module never scans
 hardware, imports arbitrary plugin files, or activates a device by itself.
 A camera adapter may stream frames by invoking the supplied observation callback.
+
+IMPORTANT: adapters still execute in the host process. This lifecycle manager
+prevents stale callbacks and stop/recovery races; it is not an OS sandbox.
 """
 from __future__ import annotations
 
@@ -28,7 +31,7 @@ class InputAdapter(Protocol):
 
 
 class AdapterSupervisor:
-    """Manage adapters registered by an authorized host integration."""
+    """Manage adapters registered by an authorized, trusted host integration."""
 
     def __init__(self, runtime: Any, gateway: AgentInputGateway | None = None) -> None:
         self.runtime = runtime
@@ -71,6 +74,7 @@ class AdapterSupervisor:
                 "consent": consent,
                 "operator_authorized": operator_authorized,
                 "enabled": True,
+                "stop_requested": False,
                 "status": "registered",
                 "last_error": None,
                 "restarts": 0,
@@ -78,9 +82,17 @@ class AdapterSupervisor:
         return {"adapter_id": key, "agent_id": agent_id, "status": "registered"}
 
     def _receive(self, adapter_id: str, **observation: Any) -> None:
+        # Accept only callbacks belonging to an active start lifecycle. A
+        # retained callback from a stopped/failed adapter is stale untrusted input.
         with self._lock:
             entry = self._adapters.get(adapter_id)
-            if entry is None or not entry["enabled"] or self._stopping.is_set():
+            if (
+                entry is None
+                or not entry["enabled"]
+                or entry["stop_requested"]
+                or entry["status"] not in {"starting", "running"}
+                or self._stopping.is_set()
+            ):
                 return
             agent_id = entry["agent_id"]
             consent = entry["consent"]
@@ -99,11 +111,13 @@ class AdapterSupervisor:
     def _disconnected(self, adapter_id: str, reason: str) -> None:
         with self._lock:
             entry = self._adapters.get(adapter_id)
-            if entry is None:
+            if entry is None or entry["stop_requested"] or self._stopping.is_set():
+                return
+            if entry["status"] not in {"starting", "running"}:
                 return
             entry["status"] = "disconnected"
             entry["last_error"] = str(reason)[:500]
-            if self._stopping.is_set() or adapter_id in self._recovering:
+            if adapter_id in self._recovering:
                 return
             self._recovering.add(adapter_id)
         worker = threading.Thread(
@@ -116,25 +130,47 @@ class AdapterSupervisor:
 
     def _automatic_recovery(self, adapter_id: str) -> None:
         try:
-            if not self._stopping.is_set():
+            with self._lock:
+                entry = self._adapters.get(adapter_id)
+                should_recover = (
+                    entry is not None
+                    and not entry["stop_requested"]
+                    and not self._stopping.is_set()
+                )
+            if should_recover:
                 self.recover(adapter_id, max_attempts=3)
         finally:
             with self._lock:
                 self._recovering.discard(adapter_id)
 
     def start(self, adapter_id: str) -> dict[str, Any]:
+        return self._start(adapter_id, recovery=False)
+
+    def _start(self, adapter_id: str, *, recovery: bool) -> dict[str, Any]:
         with self._lock:
             entry = self._adapters.get(adapter_id)
             if entry is None:
                 raise KeyError(f"Unknown adapter: {adapter_id!r}")
             if not entry["enabled"]:
                 raise PermissionError("Adapter is disabled.")
-            if entry["status"] == "running":
-                return self.status(adapter_id)
             if self._stopping.is_set():
                 raise RuntimeError("Supervisor is stopping.")
-            adapter = entry["adapter"]
-            entry["status"] = "starting"
+            if recovery and entry["stop_requested"]:
+                return self._status_snapshot(adapter_id, entry)
+            if not recovery:
+                # An explicit host start is the only operation that clears an
+                # intentional stop request.
+                entry["stop_requested"] = False
+            if entry["status"] == "running":
+                already_running = True
+                adapter = None
+            else:
+                already_running = False
+                adapter = entry["adapter"]
+                entry["status"] = "starting"
+                entry["last_error"] = None
+        if already_running:
+            return self.status(adapter_id)
         try:
             adapter.start(
                 lambda **item: self._receive(adapter_id, **item),
@@ -146,8 +182,12 @@ class AdapterSupervisor:
                 entry["last_error"] = type(exc).__name__
             return self.status(adapter_id)
         with self._lock:
-            entry["status"] = "running"
-            entry["last_error"] = None
+            # stop() may have been requested while adapter.start() was running.
+            if entry["stop_requested"] or self._stopping.is_set():
+                entry["status"] = "stopping"
+            else:
+                entry["status"] = "running"
+                entry["last_error"] = None
         return self.status(adapter_id)
 
     def start_enabled(self) -> list[dict[str, Any]]:
@@ -170,39 +210,70 @@ class AdapterSupervisor:
                 entry = self._adapters.get(adapter_id)
                 if entry is None:
                     raise KeyError(f"Unknown adapter: {adapter_id!r}")
+                if entry["stop_requested"]:
+                    return self._status_snapshot(adapter_id, entry)
                 entry["restarts"] += 1
-            last = self.start(adapter_id)
+            last = self._start(adapter_id, recovery=True)
             if last["status"] == "running":
                 return last
+            with self._lock:
+                if entry["stop_requested"]:
+                    return self._status_snapshot(adapter_id, entry)
             if attempt + 1 < max_attempts:
                 time.sleep(0.1 * (2 ** attempt))
         return last or self.status(adapter_id)
 
+    @staticmethod
+    def _status_snapshot(adapter_id: str, entry: dict[str, Any]) -> dict[str, Any]:
+        return {
+            "agent_id": entry["agent_id"],
+            "enabled": entry["enabled"],
+            "status": entry["status"],
+            "healthy": False,
+            "last_error": entry["last_error"],
+            "restarts": entry["restarts"],
+        }
+
     def status(self, adapter_id: str | None = None) -> Any:
         with self._lock:
             keys = [adapter_id] if adapter_id else list(self._adapters)
-            result = {}
+            snapshots = {}
+            health_checks = {}
             for key in keys:
                 entry = self._adapters.get(key)
                 if entry is None:
                     raise KeyError(f"Unknown adapter: {key!r}")
-                healthy = False
+                snapshots[key] = self._status_snapshot(key, entry)
                 if entry["status"] == "running":
-                    try:
-                        healthy = bool(entry["adapter"].health())
-                    except Exception:
-                        healthy = False
+                    health_checks[key] = entry["adapter"]
+
+        # Adapter code is external to the supervisor's control flow. Never call
+        # health() while holding the supervisor lock.
+        health_results: dict[str, bool] = {}
+        for key, adapter in health_checks.items():
+            try:
+                health_results[key] = bool(adapter.health())
+            except Exception:
+                health_results[key] = False
+
+        with self._lock:
+            for key, healthy in health_results.items():
+                entry = self._adapters.get(key)
+                if entry is None:
+                    continue
+                # Do not overwrite a concurrent stop, restart, or disconnect.
+                if entry["status"] == "running":
+                    snapshots[key]["healthy"] = healthy
                     if not healthy:
                         entry["status"] = "degraded"
-                result[key] = {
-                    "agent_id": entry["agent_id"],
-                    "enabled": entry["enabled"],
-                    "status": entry["status"],
-                    "healthy": healthy,
-                    "last_error": entry["last_error"],
-                    "restarts": entry["restarts"],
-                }
-            return result[adapter_id] if adapter_id else result
+                        snapshots[key]["status"] = "degraded"
+                else:
+                    snapshots[key] = self._status_snapshot(key, entry)
+            for key in keys:
+                if key not in health_results:
+                    entry = self._adapters[key]
+                    snapshots[key] = self._status_snapshot(key, entry)
+        return snapshots[adapter_id] if adapter_id else snapshots
 
     def stop(self, adapter_id: str | None = None) -> None:
         with self._lock:
@@ -212,13 +283,26 @@ class AdapterSupervisor:
                 entry = self._adapters.get(key)
                 if entry is None:
                     raise KeyError(f"Unknown adapter: {key!r}")
+                entry["stop_requested"] = True
+                entry["status"] = "stopping"
                 entries.append((key, entry))
+
+        errors: list[tuple[str, Exception]] = []
         for key, entry in entries:
             try:
                 entry["adapter"].stop()
-            finally:
+            except Exception as exc:
+                errors.append((key, exc))
+                with self._lock:
+                    entry["status"] = "failed"
+                    entry["last_error"] = type(exc).__name__
+            else:
                 with self._lock:
                     entry["status"] = "stopped"
+                    entry["last_error"] = None
+        if errors:
+            key, error = errors[0]
+            raise RuntimeError(f"Adapter {key!r} failed to stop ({type(error).__name__}).") from error
 
     def shutdown(self) -> None:
         self._stopping.set()
