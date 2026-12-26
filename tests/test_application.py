@@ -251,6 +251,36 @@ class MochiApplicationTests(unittest.TestCase):
         self.assertEqual(report["automatic_resolutions"], 0)
         self.assertEqual(self.runtime.memory.recall_agent("mochi-test"), [])
 
+    def test_knowledge_confidence_is_explainable_and_read_only(self):
+        observation = self.app.knowledge_ledger.ingest(
+            source_url="https://example.org/confidence-reference",
+            content="Mochi stores private continuity in a local encrypted vault.",
+        )["observation"]
+        self.app.review_evidence(
+            observation["observation_id"], "accept_for_reference",
+            reason="Reviewed as reference material only.",
+            operator_authorized=True,
+        )
+        proposal = self.app.create_learning_proposal(
+            observation["observation_id"],
+            "Mochi stores private continuity in a local encrypted vault.",
+            rationale="Candidate statement for confidence assessment.",
+            operator_authorized=True,
+        )
+        self.app.decide_learning_proposal(
+            proposal["proposal_id"], "approve_for_manual_use",
+            reason="Approved for manual admission.",
+            operator_authorized=True,
+        )
+        claim = self.app.admit_learning_proposal(
+            proposal["proposal_id"], operator_authorized=True,
+        )
+        result = self.app.assess_knowledge_confidence(claim["claim_id"])
+        self.assertEqual(result["confidence_status"], "single_source")
+        self.assertEqual(self.app.assess_all_knowledge_confidence()[0]["claim_id"], claim["claim_id"])
+        self.assertEqual(self.runtime.memory.recall_agent("mochi-test"), [])
+        self.assertEqual(len(self.app.list_curated_knowledge()), 1)
+
     def test_chat_history_is_not_persisted_as_durable_memory(self):
         self.app.chat("mochi-test", "This should remain only in this session.")
         self.assertEqual(self.runtime.memory.recall_agent("mochi-test"), [])
