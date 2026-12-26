@@ -109,3 +109,10 @@ The input adapter supervisor now binds each callback to a monotonically increasi
 Regression coverage in `tests/test_supervisor.py` includes stale observation/disconnect callbacks after stop and restart, and verifies that health checks do not hold the supervisor lock. CI run 51900196107 reported the full framework test suite, self-tests, status, demo, and Docker smoke checks passing on Python 3.10, 3.11, 3.12, and 3.13. At the time of this note, the separate CPU-only PyTorch job was still installing its dependency; its result is not claimed here.
 
 **Security limitation:** adapters still execute in the host process. Lifecycle-generation checks prevent stale events and races in the supervisor, but they do not sandbox malicious adapter code or authenticate the caller-supplied consent/operator booleans. Keep adapters trusted and local until a real process/OS isolation boundary and authenticated host control path are implemented.
+
+
+## Strict authorization input typing — 2026-12-26
+
+The next security-hardening increment requires literal boolean `True` (not merely a truthy value) for consent, operator-authorization, adapter-enable, and supervisor-start flags in the core runtime, action-proposal review, input gateway, and adapter supervisor. This closes a class of accidental/malformed input bypasses such as integer `1` or string `"yes"`; it is not operator authentication and does not establish a host/process security boundary.
+
+**Verification status:** regression tests for truthy non-boolean values are included in `tests/test_authorization_types.py`. GitHub Actions verification is required before this change is considered tested. Existing adapters remain trusted-only because they still execute in the host process.
