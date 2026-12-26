@@ -32,7 +32,7 @@ The browser bridge now calls `MochiApplication`, which connects the same
 runtime-owned agent lifecycle, identity prompt, owner-scoped memory retrieval,
 explicit emotion records, objectives/status, and conversation context. Durable
 memories are not automatically created from chat; use an explicit save flow in
-a trusted host integration. Conversation history is memory-only.
+a trusted host integration. Conversation history is memory-only. The extension's **Save last exchange to memory** button sends an explicit save request; closing the popup or chatting alone never creates durable memories.
 
 The server exposes:
 - `GET /health` — provider and protocol health.
