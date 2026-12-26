@@ -71,6 +71,7 @@ class KnowledgeLifecycleTests(unittest.TestCase):
         )
         self.assertEqual(event["resulting_status"], "active")
         self.assertEqual(len(self.store._load()["events"]), 2)
+        self.assertEqual(len(self.store.list_lifecycle_history(claim["claim_id"])), 1)
         self.assertEqual(self.store.list_claims()[0]["lifecycle_status"], "active")
 
     def test_retire_is_audited_and_does_not_delete_claim(self):
