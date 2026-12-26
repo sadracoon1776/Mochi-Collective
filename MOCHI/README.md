@@ -39,6 +39,10 @@ The server exposes:
 - `GET /status` — connected agents, objectives, emotion-record status, and
   subsystem overview.
 - `POST /chat` — bounded chat with optional session continuity.
+- `POST /memory` — explicitly save a memory; nothing is saved from chat automatically.
+- `GET /plans` and `POST /plans` — list and create private task plans.
+- `GET /objectives` and `POST /objectives` — list and submit objective proposals.
+- `GET /actions` and `POST /actions` — list and submit review-only action proposals. No action is executed by this API.
 
 The server binds to loopback, checks the Host header, rejects ordinary web
 origins, and permits extension-origin CORS. Set `MOCHI_EXTENSION_ID` to pin
