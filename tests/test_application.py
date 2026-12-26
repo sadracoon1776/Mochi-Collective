@@ -78,6 +78,7 @@ class MochiApplicationTests(unittest.TestCase):
 
     def test_plans_and_objectives_use_the_same_owner_scoped_runtime(self):
         plan = self.app.create_plan(
+            "mochi-test",
             "Build a connected assistant",
             ["Connect memory", "Connect planning", "Verify permissions"],
             rationale="Integration regression test",
@@ -85,7 +86,7 @@ class MochiApplicationTests(unittest.TestCase):
         self.assertEqual(plan["status"], "draft")
         self.assertEqual(len(self.app.list_plans("mochi-test")), 1)
         proposal = self.app.propose_objective(
-            "Improve safe integration", rationale="Keep subsystems connected."
+            "mochi-test", "Improve safe integration", rationale="Keep subsystems connected."
         )
         self.assertEqual(proposal["status"], "pending_agent_decision")
         self.assertEqual(len(self.app.list_objective_proposals("mochi-test")), 1)
