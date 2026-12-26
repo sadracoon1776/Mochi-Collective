@@ -129,12 +129,19 @@ class MochiHandler(BaseHTTPRequestHandler):
             })
         if path == "/status":
             return self._send_json(200, self.application.status())
+        if path == "/plans":
+            return self._send_json(200, {"plans": self.application.list_plans(AGENT_ID)})
+        if path == "/objectives":
+            return self._send_json(200, {"proposals": self.application.list_objective_proposals(AGENT_ID)})
+        if path == "/actions":
+            return self._send_json(200, {"proposals": self.application.list_action_proposals(AGENT_ID)})
         return self._send_json(404, {"error": "not_found"})
 
     def do_POST(self):
         if not self._request_allowed():
             return
-        if urlsplit(self.path).path != "/chat":
+        path = urlsplit(self.path).path
+        if path not in {"/chat", "/memory", "/plans", "/objectives", "/actions"}:
             return self._send_json(404, {"error": "not_found"})
         if self.headers.get("Content-Type", "").split(";", 1)[0].strip().lower() != "application/json":
             return self._send_json(415, {"error": "content_type_must_be_application_json"})
@@ -148,17 +155,54 @@ class MochiHandler(BaseHTTPRequestHandler):
             body = json.loads(self.rfile.read(size).decode("utf-8"))
         except (UnicodeDecodeError, json.JSONDecodeError):
             return self._send_json(400, {"error": "invalid_json"})
-        if not isinstance(body, dict) or not set(body).issubset({"prompt", "session_id"}) or "prompt" not in body:
-            return self._send_json(400, {"error": "expected_prompt_and_optional_session_id"})
+        if not isinstance(body, dict):
+            return self._send_json(400, {"error": "json_object_required"})
         try:
-            result = self.application.chat(
-                AGENT_ID, body["prompt"], session_id=body.get("session_id")
-            )
-        except (ValueError, PermissionError) as exc:
+            if path == "/chat":
+                if not set(body).issubset({"prompt", "session_id"}) or "prompt" not in body:
+                    return self._send_json(400, {"error": "expected_prompt_and_optional_session_id"})
+                result = self.application.chat(
+                    AGENT_ID, body["prompt"], session_id=body.get("session_id")
+                )
+            elif path == "/memory":
+                if not set(body).issubset({"content", "category", "tags"}) or "content" not in body:
+                    return self._send_json(400, {"error": "expected_content_and_optional_category_tags"})
+                result = self.application.remember(
+                    AGENT_ID, body["content"],
+                    category=body.get("category", "general"),
+                    source="browser_extension_explicit_save",
+                    tags=body.get("tags", []),
+                )
+            elif path == "/plans":
+                if set(body) != {"title", "steps"} and set(body) != {"title", "steps", "rationale"}:
+                    return self._send_json(400, {"error": "expected_title_steps_and_optional_rationale"})
+                result = self.application.create_plan(
+                    AGENT_ID, body["title"], body["steps"],
+                    rationale=body.get("rationale", ""),
+                )
+            elif path == "/objectives":
+                if set(body) != {"objective", "rationale"}:
+                    return self._send_json(400, {"error": "expected_objective_and_rationale"})
+                result = self.application.propose_objective(
+                    AGENT_ID, body["objective"], rationale=body["rationale"]
+                )
+            else:
+                required = {"action_type", "summary", "rationale", "requested_permissions"}
+                if not required.issubset(body) or not set(body).issubset(required | {"payload"}):
+                    return self._send_json(400, {"error": "invalid_action_proposal_fields"})
+                result = self.application.propose_action(
+                    AGENT_ID,
+                    action_type=body["action_type"],
+                    summary=body["summary"],
+                    rationale=body["rationale"],
+                    requested_permissions=body["requested_permissions"],
+                    payload=body.get("payload", {}),
+                )
+        except (ValueError, PermissionError, TypeError) as exc:
             return self._send_json(400, {"error": str(exc)})
         except Exception:
             # Do not disclose prompts, private state, model internals, or paths.
-            return self._send_json(503, {"error": "local_generation_failed"})
+            return self._send_json(503, {"error": "application_request_failed"})
         return self._send_json(200, result)
 
     def log_message(self, fmt, *args):
