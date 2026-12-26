@@ -172,9 +172,10 @@ class ObservationStore:
 class AgentInputGateway:
     """Accept explicit inputs for any known agent without requiring a text adapter.
 
-    Consent and operator authorization are explicit caller declarations. This
-    local API does not cryptographically authenticate a remote sensor or agent;
-    a future transport must authenticate and bind the caller identity.
+    Consent and operator authorization are explicit caller declarations and
+    must be literal booleans set to True. This local API does not cryptographically
+    authenticate a remote sensor or agent; a future transport must authenticate
+    and bind the caller identity.
     """
 
     def __init__(self, runtime: Any, store: ObservationStore | None = None) -> None:
@@ -202,7 +203,7 @@ class AgentInputGateway:
         media_type: str | None = None,
         captured_at: str | None = None,
     ) -> dict[str, Any]:
-        if not consent or not operator_authorized:
+        if consent is not True or operator_authorized is not True:
             raise PermissionError("Agent consent and operator authorization are required for observation intake.")
         # Confirm the identity exists before accepting data under its attribution.
         self.runtime.get_agent_record(agent_id)
