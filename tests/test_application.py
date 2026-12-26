@@ -29,6 +29,9 @@ class MochiApplicationTests(unittest.TestCase):
             registry_path=root / "agents.json",
             rehabilitation_path=root / "rehabilitation.json",
             objective_path=root / "objectives.json",
+            workspace_path=root / "workspaces.json",
+            action_proposal_path=root / "action_proposals.json",
+            internal_state_path=root / "internal_state.json",
         )
         self.emotions = EmotionStore(root / "emotions.json")
         self.app = MochiApplication(self.runtime, emotions=self.emotions)
