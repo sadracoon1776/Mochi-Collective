@@ -105,7 +105,7 @@ class KnowledgeConfidenceTests(unittest.TestCase):
         )
         result = self.assessor.assess(claim["claim_id"])
         self.assertEqual(result["confidence_status"], "never_verified")
-        self.assertEqual(result["reason"], "source_content_changed" if result["reason"] == "source_content_changed" else "source_revision_superseded")
+        self.assertEqual(result["reason"], "source_revision_superseded")
 
     def test_unknown_claim_is_rejected(self):
         with self.assertRaises(KeyError):
