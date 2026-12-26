@@ -1,5 +1,6 @@
 const $ = (id) => document.getElementById(id);
 const SESSION_KEY = "mochi_local_session_id";
+let lastExchange = "";
 
 async function getSessionId() {
   const stored = await chrome.storage.local.get(SESSION_KEY);
@@ -32,5 +33,29 @@ $("go").addEventListener("click", async () => {
     $("out").textContent = "Couldn't reach MOCHI. Start MOCHI.bat and check that the local model is trained.";
   } finally {
     $("go").disabled = false;
+  }
+});
+
+$("remember").addEventListener("click", async () => {
+  if (!lastExchange) return;
+  $("remember").disabled = true;
+  $("remember").textContent = "Saving...";
+  try {
+    const res = await fetch("http://127.0.0.1:8000/memory", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        content: lastExchange,
+        category: "conversation",
+        tags: ["explicitly_saved", "browser_extension"],
+      }),
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || String(res.status));
+    $("remember").textContent = "Saved to MOCHI memory";
+  } catch {
+    $("remember").disabled = false;
+    $("remember").textContent = "Save last exchange to memory";
+    $("out").textContent += "\\n(Memory save failed. The conversation remains unsaved.)";
   }
 });
