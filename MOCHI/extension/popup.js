@@ -60,6 +60,6 @@ $("remember").addEventListener("click", async () => {
   } catch {
     $("remember").disabled = false;
     $("remember").textContent = "Save last exchange to memory";
-    $("out").textContent += "\\n(Memory save failed. The conversation remains unsaved.)";
+    $("out").textContent += "\n(Memory save failed. The conversation remains unsaved.)";
   }
 });
