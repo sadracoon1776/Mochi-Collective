@@ -80,6 +80,29 @@ class MochiApplicationTests(unittest.TestCase):
         self.assertIn("curious=0.70", self.adapter.calls[0][1])
         self.assertIn("not inferred", self.adapter.calls[0][1])
 
+    def test_functional_state_is_contextualized_separately_from_emotion(self):
+        self.runtime.estimate_internal_state(
+            "mochi-test",
+            {
+                "unanswered_questions": 2,
+                "missing_evidence": 1,
+                "conflicting_evidence": 0,
+                "evidence_quality": 0.8,
+                "active_tasks": 1,
+                "pending_subtasks": 2,
+                "context_load": 0.4,
+                "objective_alignment": 0.9,
+                "blocked_dependencies": 0,
+            },
+        )
+        self.app.chat("mochi-test", "Continue the task.")
+        prompt = self.adapter.calls[0][1]
+        self.assertIn("HOST-DERIVED FUNCTIONAL STATE", prompt)
+        self.assertIn("not emotions", prompt)
+        self.assertIn("uncertainty=", prompt)
+        self.assertIsNone(self.app.status()["agents"][0]["emotion_state_recorded"])
+        self.assertIsNotNone(self.app.status()["agents"][0]["functional_state_updated_at"])
+
     def test_plans_and_objectives_use_the_same_owner_scoped_runtime(self):
         # The facade receives an explicit owner; no implicit cross-agent routing.
         plan = self.app.create_plan(
