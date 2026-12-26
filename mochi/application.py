@@ -16,6 +16,7 @@ from .emotions import EmotionStore
 from .evidence_review import EvidenceReviewQueue
 from .ingestion import KnowledgeLedger
 from .learning_proposals import LearningProposalStore
+from .learning_advisor import LearningAdvisor
 from .supervisor import MochiSupervisor
 
 MAX_SESSIONS = 200
@@ -45,6 +46,7 @@ class MochiApplication:
             self.knowledge_ledger, self.evidence_reviews,
             data_dir / "learning_proposals.json",
         )
+        self.learning_advisor = LearningAdvisor(self.knowledge_ledger, self.evidence_reviews)
         self.supervisor = MochiSupervisor(runtime)
         self._sessions: dict[str, dict[str, Any]] = {}
         self._adapters: dict[str, Any] = {}
@@ -110,6 +112,15 @@ class MochiApplication:
         return self.evidence_reviews.review(
             observation_id, decision, reason=reason,
             operator_authorized=operator_authorized,
+        )
+
+    def suggest_learning_candidates(
+        self, question: str, *, existing_knowledge: list[str] | None = None,
+        limit: int = 10,
+    ) -> list[dict[str, Any]]:
+        """Suggest reviewed source excerpts; never create proposals or mutate memory."""
+        return self.learning_advisor.suggest(
+            question, existing_knowledge=existing_knowledge, limit=limit,
         )
 
     def create_learning_proposal(
