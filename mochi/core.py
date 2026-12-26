@@ -260,7 +260,7 @@ class LessonLedger:
         accept: bool,
         operator_authorized: bool,
     ) -> dict[str, Any]:
-        if not operator_authorized:
+        if operator_authorized is not True:
             raise PermissionError("Operator authorization is required.")
         records = self.list()
         for item in records:
@@ -788,7 +788,7 @@ class MochiRuntime:
         lifecycle_managed = True
         if existing.get("status") not in {"introduced", "evaluated", "enrolled", "disconnected"}:
             raise ValueError(f"Agent cannot be connected from status: {existing.get('status')}")
-        if not consent or not operator_authorized:
+        if consent is not True or operator_authorized is not True:
             raise PermissionError("Agent consent and operator authorization are both required.")
         identity = self._validated_identity(identity)
         if not callable(getattr(adapter, "generate", None)):
@@ -941,7 +941,7 @@ class MochiRuntime:
             raise KeyError(f"Unknown agent: {key!r}")
         if profile.get("status") not in {"introduced", "evaluated", "enrolled", "disconnected"}:
             raise ValueError("Agent is not in an enrollable lifecycle state.")
-        if not consent or not operator_authorized:
+        if consent is not True or operator_authorized is not True:
             raise PermissionError("Participation consent and operator authorization are required.")
         if self._validated_identity(identity) != profile.get("identity"):
             raise ValueError("Enrollment must preserve the introduced identity.")
@@ -964,7 +964,7 @@ class MochiRuntime:
         operator_authorized: bool,
     ) -> dict[str, Any]:
         """Create a distinct MOCHI identity with lineage, not a copied lived history."""
-        if not operator_authorized:
+        if operator_authorized is not True:
             raise PermissionError("Operator authorization is required to create a replica.")
         source = self._agents.get(source_agent_id.strip())
         if source is None:
@@ -1002,7 +1002,7 @@ class MochiRuntime:
         This is not an OS security sandbox. Adapter code executes in the operator's
         process and must only be supplied by an operator who trusts that code.
         """
-        if not operator_authorized:
+        if operator_authorized is not True:
             raise PermissionError("Operator authorization is required for behavioral probes.")
         if not 100 <= max_response_chars <= 20000:
             raise ValueError("Response limit must be between 100 and 20000 characters.")
@@ -1103,7 +1103,7 @@ class MochiRuntime:
         reason: str, operator_authorized: bool,
     ) -> dict[str, Any]:
         """Version an identity change while retaining every prior identity snapshot."""
-        if not operator_authorized:
+        if operator_authorized is not True:
             raise PermissionError("Operator authorization is required to update an identity record.")
         if not isinstance(reason, str) or not reason.strip():
             raise ValueError("A reason is required to preserve identity-change provenance.")
@@ -1175,7 +1175,7 @@ class MochiRuntime:
         review_reason: str, operator_authorized: bool,
     ) -> dict[str, Any]:
         """Accept or decline a proposed identity change with a durable audit trail."""
-        if not operator_authorized:
+        if operator_authorized is not True:
             raise PermissionError("Operator authorization is required to review identity proposals.")
         if not isinstance(accept, bool):
             raise TypeError("Proposal decision must be a boolean.")
@@ -1220,7 +1220,7 @@ class MochiRuntime:
         operator_authorized: bool,
     ) -> dict[str, Any]:
         """Reopen an agent's recovery journey without resetting identity or reconnecting it."""
-        if not operator_authorized:
+        if operator_authorized is not True:
             raise PermissionError("Operator authorization is required to record a return.")
         if not isinstance(reason, str) or not reason.strip():
             raise ValueError("Return note cannot be empty.")
