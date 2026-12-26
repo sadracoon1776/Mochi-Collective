@@ -47,6 +47,10 @@ class MochiApplicationTests(unittest.TestCase):
     def tearDown(self):
         self.temp.cleanup()
 
+    def test_default_emotion_store_uses_runtime_data_directory(self):
+        app = MochiApplication(self.runtime)
+        self.assertEqual(app.emotions.path, Path(self.temp.name) / "emotions.json")
+
     def test_conversation_continuity_and_session_isolation(self):
         first = self.app.chat("mochi-test", "Remember this topic: moon gardens.")
         second = self.app.chat("mochi-test", "What topic did we just discuss?", session_id=first["session_id"])
