@@ -100,6 +100,16 @@ class LearningProposalStore:
         )
         if observation is None:
             raise KeyError(f"Unknown observation: {observation_id}")
+        # A source URL may have newer observations after this one was reviewed.
+        # Never create or approve a proposal against a superseded revision.
+        latest = [
+            item for item in self.ledger.list_observations()
+            if item.get("source_url") == observation.get("source_url")
+        ]
+        if latest and latest[-1].get("observation_id") != observation_id:
+            raise ValueError(
+                "Evidence has a newer source revision; a fresh review is required."
+            )
         return observation
 
     def create(
