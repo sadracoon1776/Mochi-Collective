@@ -1,12 +1,19 @@
 <!doctype html>
 <meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
 <style>
-  :root { color-scheme: light dark; }
-  body { width: 320px; font-family: sans-serif; }
-  textarea, button { width: 100%; box-sizing: border-box; margin-bottom: 8px; }
-  #out { white-space: pre-wrap; max-height: 300px; overflow: auto; }
+:root { color-scheme: light dark; }
+body { width: 340px; padding: 12px; font: 14px system-ui, sans-serif; }
+h3 { margin: 0 0 10px; }
+textarea, button { width: 100%; box-sizing: border-box; margin: 0 0 8px; }
+textarea { min-height: 90px; resize: vertical; }
+button { padding: 8px; cursor: pointer; }
+button:disabled { opacity: .6; cursor: wait; }
+#out { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 300px; overflow: auto; }
 </style>
-<textarea id="prompt" rows="4" placeholder="Start a sentence..."></textarea>
-<button id="go">Continue my text</button>
-<div id="out"></div>
+<h3>MOCHI — Local Collective</h3>
+<textarea id="prompt" rows="4" maxlength="20000" placeholder="Talk to MOCHI..."></textarea>
+<button id="go">Send to MOCHI</button>
+<button id="remember" disabled>Save last exchange to memory</button>
+<div id="out" role="status" aria-live="polite"></div>
 <script src="popup.js"></script>

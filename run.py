@@ -67,6 +67,9 @@ def build_runtime(data_dir: Path | None = None) -> MochiRuntime:
         registry_path=folder / "agents.json",
         rehabilitation_path=folder / "rehabilitation.json",
         objective_path=folder / "objectives.json",
+        workspace_path=folder / "workspaces.json",
+        action_proposal_path=folder / "action_proposals.json",
+        internal_state_path=folder / "internal_state.json",
         approved_lesson_store=TransactionalApprovalStore(folder / "approved_lessons.sqlite3"),
     )
 

@@ -1,7 +1,9 @@
 {
   "manifest_version": 3,
-  "name": "My Tiny LLM",
-  "version": "1.0",
+  "name": "MOCHI — Local Collective",
+  "version": "1.2.0",
+  "description": "A local-only chat bridge to the unified MOCHI application.",
+  "permissions": ["storage"],
   "action": { "default_popup": "popup.html" },
-  "host_permissions": ["http://127.0.0.1/*"]
+  "host_permissions": ["http://127.0.0.1:8000/*"]
 }

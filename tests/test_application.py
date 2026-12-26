@@ -1,0 +1,143 @@
+"""Application-level integration tests for MOCHI's shared runtime."""
+import tempfile
+import unittest
+from pathlib import Path
+
+from mochi.core import MochiRuntime, MemoryStore, PersonalityEngine, LessonLedger
+from mochi.emotions import EmotionStore
+from mochi.application import MochiApplication
+
+
+class RecordingAdapter:
+    def __init__(self):
+        self.calls = []
+
+    def generate(self, *, system_prompt, message):
+        self.calls.append((system_prompt, message))
+        return f"reply-{len(self.calls)}"
+
+
+class MochiApplicationTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        root = Path(self.temp.name)
+        self.runtime = MochiRuntime(
+            personality=PersonalityEngine(),
+            lessons=LessonLedger(root / "lessons.json"),
+            memory=MemoryStore(root / "memory.json"),
+            audit_path=root / "audit.json",
+            registry_path=root / "agents.json",
+            rehabilitation_path=root / "rehabilitation.json",
+            objective_path=root / "objectives.json",
+            workspace_path=root / "workspaces.json",
+            action_proposal_path=root / "action_proposals.json",
+            internal_state_path=root / "internal_state.json",
+        )
+        self.emotions = EmotionStore(root / "emotions.json")
+        self.app = MochiApplication(self.runtime, emotions=self.emotions)
+        self.adapter = RecordingAdapter()
+        self.app.connect_agent(
+            agent_id="mochi-test",
+            identity={"name": "Mochi Test", "role": "assistant", "specialization": "tests"},
+            adapter=self.adapter,
+            consent=True,
+            operator_authorized=True,
+        )
+
+    def tearDown(self):
+        self.temp.cleanup()
+
+    def test_default_emotion_store_uses_runtime_data_directory(self):
+        app = MochiApplication(self.runtime)
+        self.assertEqual(app.emotions.path, Path(self.temp.name) / "emotions.json")
+
+    def test_conversation_continuity_and_session_isolation(self):
+        first = self.app.chat("mochi-test", "Remember this topic: moon gardens.")
+        second = self.app.chat("mochi-test", "What topic did we just discuss?", session_id=first["session_id"])
+        self.assertEqual(first["session_id"], second["session_id"])
+        self.assertIn("moon gardens", self.adapter.calls[1][1])
+        third = self.app.chat("mochi-test", "Start a fresh conversation.")
+        self.assertNotEqual(first["session_id"], third["session_id"])
+        self.assertNotIn("moon gardens", self.adapter.calls[2][1])
+
+    def test_relevant_owner_memory_is_added_to_context(self):
+        self.app.remember("mochi-test", "The greenhouse project uses moon gardens.", category="project")
+        self.app.chat("mochi-test", "Tell me about the greenhouse project.")
+        self.assertIn("moon gardens", self.adapter.calls[0][1])
+        self.assertIn("RELEVANT OWNER-SCOPED MEMORIES", self.adapter.calls[0][1])
+
+    def test_session_cannot_be_used_by_another_agent(self):
+        first = self.app.chat("mochi-test", "Private session.")
+        with self.assertRaises(PermissionError):
+            self.app._session("someone-else", first["session_id"])
+
+    def test_emotion_signals_are_explicit_and_contextual(self):
+        self.emotions.update(
+            "mochi-test", {"curious": 0.7},
+            source="operator_test", rationale="Explicit test fixture",
+        )
+        self.app.chat("mochi-test", "What do you know?")
+        self.assertIn("curious=0.70", self.adapter.calls[0][1])
+        self.assertIn("not inferred", self.adapter.calls[0][1])
+
+    def test_plans_and_objectives_use_the_same_owner_scoped_runtime(self):
+        # The facade receives an explicit owner; no implicit cross-agent routing.
+        plan = self.app.create_plan(
+            "mochi-test",
+            "Build a connected assistant",
+            ["Connect memory", "Connect planning", "Verify permissions"],
+            rationale="Integration regression test",
+        )
+        self.assertEqual(plan["status"], "draft")
+        self.assertEqual(len(self.app.list_plans("mochi-test")), 1)
+        proposal = self.app.propose_objective(
+            "mochi-test", "Improve safe integration", rationale="Keep subsystems connected."
+        )
+        self.assertEqual(proposal["status"], "pending_agent_decision")
+        self.assertEqual(len(self.app.list_objective_proposals("mochi-test")), 1)
+
+    def test_action_proposals_require_review_and_are_not_executed(self):
+        proposal = self.app.propose_action(
+            "mochi-test",
+            action_type="request_code_change",
+            summary="Create a draft configuration",
+            rationale="The operator may review this proposed change.",
+            requested_permissions=["workspace.write"],
+            payload={"path": "drafts/config.json"},
+        )
+        self.assertEqual(proposal["status"], "pending_review")
+        reviewed = self.app.review_action_proposal(
+            "mochi-test", proposal["proposal_id"], accept=True,
+            reason="Reviewed in integration test", operator_authorized=True,
+        )
+        self.assertEqual(reviewed["status"], "accepted_for_follow_up")
+        self.assertNotIn("executed", reviewed)
+
+    def test_observation_gateway_requires_host_start_consent_and_authorization(self):
+        with self.assertRaises(RuntimeError):
+            self.app.submit_observation(
+                "mochi-test", modality="text", content="test",
+                source="unit-test", consent=True, operator_authorized=True,
+            )
+        self.app.start_host(host_start_authorized=True)
+        with self.assertRaises(PermissionError):
+            self.app.submit_observation(
+                "mochi-test", modality="text", content="test",
+                source="unit-test", consent=False, operator_authorized=True,
+            )
+        observation = self.app.submit_observation(
+            "mochi-test", modality="text", content="A safe test observation.",
+            source="unit-test", consent=True, operator_authorized=True,
+        )
+        self.assertEqual(observation["modality"], "text")
+        self.assertEqual(len(self.app.list_observations("mochi-test")), 1)
+        self.assertTrue(self.app.status()["host_services_started"])
+
+    def test_chat_history_is_not_persisted_as_durable_memory(self):
+        self.app.chat("mochi-test", "This should remain only in this session.")
+        self.assertEqual(self.runtime.memory.recall_agent("mochi-test"), [])
+        self.assertEqual(self.app.status()["conversation_persistence"], "memory_only")
+
+
+if __name__ == "__main__":
+    unittest.main()
