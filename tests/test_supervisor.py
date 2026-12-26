@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import tempfile
+import threading
 import time
 import unittest
 from pathlib import Path
@@ -128,6 +129,63 @@ class SupervisorTests(unittest.TestCase):
             state = self.supervisor.adapters.status("camera-1")
         self.assertEqual(state["status"], "running")
         self.assertGreaterEqual(state["restarts"], 1)
+
+
+    def test_stale_callbacks_are_rejected_after_stop_and_restart(self) -> None:
+        adapter = FakeCameraAdapter()
+        self.supervisor.adapters.register(
+            "camera-1", "camera-agent", adapter,
+            enabled=True, consent=True, operator_authorized=True,
+        )
+        self.supervisor.start(host_start_authorized=True)
+        old_observation = adapter.on_observation
+        old_disconnect = adapter.on_disconnect
+
+        self.supervisor.adapters.stop("camera-1")
+        old_observation(
+            modality="video_frame", content=b"stale-after-stop",
+            media_type="image/jpeg", source="stale-adapter",
+        )
+        old_disconnect("late disconnect after intentional stop")
+        self.assertEqual(self.supervisor.gateway.list_for_agent("camera-agent"), [])
+        self.assertEqual(self.supervisor.adapters.status("camera-1")["status"], "stopped")
+
+        # A callback retained from the previous start must remain invalid even
+        # after the same adapter instance is explicitly started again.
+        self.supervisor.adapters.start("camera-1")
+        old_observation(
+            modality="video_frame", content=b"stale-after-restart",
+            media_type="image/jpeg", source="stale-adapter",
+        )
+        old_disconnect("stale disconnect after restart")
+        adapter.emit_frame(b"current-frame")
+        observations = self.supervisor.gateway.list_for_agent("camera-agent")
+        self.assertEqual(len(observations), 1)
+        self.assertEqual(self.supervisor.adapters.status("camera-1")["restarts"], 0)
+
+    def test_adapter_health_check_does_not_hold_supervisor_lock(self) -> None:
+        adapter = FakeCameraAdapter()
+        self.supervisor.adapters.register(
+            "camera-1", "camera-agent", adapter,
+            enabled=True, consent=True, operator_authorized=True,
+        )
+        self.supervisor.start(host_start_authorized=True)
+
+        def health_from_another_thread() -> bool:
+            acquired = threading.Event()
+
+            def acquire_supervisor_lock() -> None:
+                with self.supervisor.adapters._lock:
+                    acquired.set()
+
+            worker = threading.Thread(target=acquire_supervisor_lock)
+            worker.start()
+            worker.join(timeout=1)
+            return acquired.is_set()
+
+        adapter.health = health_from_another_thread
+        state = self.supervisor.adapters.status("camera-1")
+        self.assertTrue(state["healthy"])
 
     def test_failed_adapter_start_does_not_stop_other_services(self) -> None:
         adapter = FakeCameraAdapter(fail_start=True)
