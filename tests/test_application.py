@@ -281,6 +281,48 @@ class MochiApplicationTests(unittest.TestCase):
         self.assertEqual(self.runtime.memory.recall_agent("mochi-test"), [])
         self.assertEqual(len(self.app.list_curated_knowledge()), 1)
 
+    def test_knowledge_lifecycle_is_connected_and_audited(self):
+        observation = self.app.knowledge_ledger.ingest(
+            source_url="https://example.org/lifecycle-reference",
+            content="The original reference content.",
+        )["observation"]
+        self.app.review_evidence(
+            observation["observation_id"], "accept_for_reference",
+            reason="Reviewed as reference material.",
+            operator_authorized=True,
+        )
+        proposal = self.app.create_learning_proposal(
+            observation["observation_id"], "The curated statement.",
+            rationale="Candidate for lifecycle test.",
+            operator_authorized=True,
+        )
+        self.app.decide_learning_proposal(
+            proposal["proposal_id"], "approve_for_manual_use",
+            reason="Approved for manual admission.",
+            operator_authorized=True,
+        )
+        claim = self.app.admit_learning_proposal(
+            proposal["proposal_id"], operator_authorized=True,
+        )
+        self.app.knowledge_ledger.ingest(
+            source_url="https://example.org/lifecycle-reference",
+            content="The source has since changed.",
+        )
+        lifecycle = self.app.assess_knowledge_lifecycle()
+        self.assertEqual(lifecycle[0]["lifecycle_status"], "pending_recheck")
+        with self.assertRaises(ValueError):
+            self.app.decide_knowledge_lifecycle(
+                claim["claim_id"], "reaffirm",
+                reason="Cannot reaffirm stale evidence.",
+                operator_authorized=True,
+            )
+        retired = self.app.decide_knowledge_lifecycle(
+            claim["claim_id"], "retire", reason="Retired pending source re-review.",
+            operator_authorized=True,
+        )
+        self.assertEqual(retired["resulting_status"], "retired")
+        self.assertEqual(self.runtime.memory.recall_agent("mochi-test"), [])
+
     def test_chat_history_is_not_persisted_as_durable_memory(self):
         self.app.chat("mochi-test", "This should remain only in this session.")
         self.assertEqual(self.runtime.memory.recall_agent("mochi-test"), [])
