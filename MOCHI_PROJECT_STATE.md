@@ -101,3 +101,11 @@ The canonical uppercase model now has a dedicated regression file at `tests/test
 The GitHub Actions workflow has a separate CPU-only PyTorch job for this path. The normal framework matrix remains independent of PyTorch and now compiles `MOCHI/model/*.py`. This is pipeline/integration coverage, not evidence that the character-level model is instruction-following or capable of reliable reasoning. Model quality, curated training data, evaluation benchmarks, and security boundaries remain separate work.
 
 **Repository commit policy:** keep development changes committed directly to `main`; do not create feature branches or pull requests for this project. Inspect the resulting commit and CI run before treating a change as verified.
+
+## Adapter lifecycle hardening — 2026-12-25
+
+The input adapter supervisor now binds each callback to a monotonically increasing lifecycle generation. Callbacks retained from a previous start are rejected after stop or restart; intentional stop requests suppress automatic recovery; observations are accepted only while the adapter is starting/running; and stop failures are reported as failures rather than being marked stopped. Adapter health checks run outside the supervisor lock so adapter code cannot block that lock while executing.
+
+Regression coverage in `tests/test_supervisor.py` includes stale observation/disconnect callbacks after stop and restart, and verifies that health checks do not hold the supervisor lock. CI run 51900196107 reported the full framework test suite, self-tests, status, demo, and Docker smoke checks passing on Python 3.10, 3.11, 3.12, and 3.13. At the time of this note, the separate CPU-only PyTorch job was still installing its dependency; its result is not claimed here.
+
+**Security limitation:** adapters still execute in the host process. Lifecycle-generation checks prevent stale events and races in the supervisor, but they do not sandbox malicious adapter code or authenticate the caller-supplied consent/operator booleans. Keep adapters trusted and local until a real process/OS isolation boundary and authenticated host control path are implemented.
