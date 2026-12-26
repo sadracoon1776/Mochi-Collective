@@ -175,3 +175,10 @@ Work in small, independently tested slices. Do not make broad permission or arch
 ## Honest status
 
 The current project is a local, operator-controlled prototype with useful defensive controls. It is not yet a hardened multi-tenant service, a secure remote agent gateway, or a certified sandbox. The hardening plan must be implemented and tested before making stronger claims.
+
+
+## Strict authorization input typing — 2026-12-26
+
+The core runtime, action-proposal review, input gateway, and adapter supervisor now require authorization and consent flags to be the literal boolean `True`. Values that merely evaluate as truthy (for example `1`, `"yes"`, or a non-empty object) are rejected. Adapter enablement and the supervisor startup signal use the same strict check.
+
+This is input validation only. It prevents accidental or malformed truthy values from satisfying a gate; it does **not** authenticate an operator, prove agent consent, bind identity to a caller, or protect against hostile Python code in the same process. Existing boolean arguments remain host-only declarations until a real authenticated host/controller boundary is implemented. The adapter process-isolation requirement is unchanged.
