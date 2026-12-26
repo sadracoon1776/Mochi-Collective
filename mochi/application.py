@@ -13,6 +13,9 @@ from uuid import uuid4
 
 from .core import MochiRuntime
 from .emotions import EmotionStore
+from .evidence_review import EvidenceReviewQueue
+from .ingestion import KnowledgeLedger
+from .learning_proposals import LearningProposalStore
 from .supervisor import MochiSupervisor
 
 MAX_SESSIONS = 200
@@ -33,6 +36,15 @@ class MochiApplication:
         self.runtime = runtime
         emotion_path = Path(runtime.memory.path).parent / "emotions.json"
         self.emotions = emotions or EmotionStore(emotion_path)
+        data_dir = Path(runtime.memory.path).parent
+        self.knowledge_ledger = KnowledgeLedger(data_dir / "knowledge.json")
+        self.evidence_reviews = EvidenceReviewQueue(
+            self.knowledge_ledger, data_dir / "evidence_reviews.json"
+        )
+        self.learning_proposals = LearningProposalStore(
+            self.knowledge_ledger, self.evidence_reviews,
+            data_dir / "learning_proposals.json",
+        )
         self.supervisor = MochiSupervisor(runtime)
         self._sessions: dict[str, dict[str, Any]] = {}
         self._adapters: dict[str, Any] = {}
@@ -85,6 +97,43 @@ class MochiApplication:
 
     def list_observations(self, agent_id: str) -> list[dict[str, Any]]:
         return self.supervisor.gateway.list_for_agent(agent_id)
+
+    def list_evidence_reviews(self, *, status: str | None = None) -> list[dict[str, Any]]:
+        """List external knowledge observations and their operator-review status."""
+        return self.evidence_reviews.list_queue(status=status)
+
+    def review_evidence(
+        self, observation_id: str, decision: str, *, reason: str,
+        operator_authorized: bool,
+    ) -> dict[str, Any]:
+        """Record an explicit review decision without changing source trust."""
+        return self.evidence_reviews.review(
+            observation_id, decision, reason=reason,
+            operator_authorized=operator_authorized,
+        )
+
+    def create_learning_proposal(
+        self, observation_id: str, proposed_knowledge: str, *, rationale: str,
+        operator_authorized: bool,
+    ) -> dict[str, Any]:
+        """Create a proposal only from evidence accepted for reference."""
+        return self.learning_proposals.create(
+            observation_id, proposed_knowledge, rationale=rationale,
+            operator_authorized=operator_authorized,
+        )
+
+    def decide_learning_proposal(
+        self, proposal_id: str, decision: str, *, reason: str,
+        operator_authorized: bool,
+    ) -> dict[str, Any]:
+        """Record a human decision; approval never writes memory or trains a model."""
+        return self.learning_proposals.decide(
+            proposal_id, decision, reason=reason,
+            operator_authorized=operator_authorized,
+        )
+
+    def list_learning_proposals(self, *, status: str | None = None) -> list[dict[str, Any]]:
+        return self.learning_proposals.list_proposals(status=status)
 
     def create_plan(
         self, agent_id: str, title: str, steps: list[str], *, rationale: str = "",
@@ -325,7 +374,7 @@ class MochiApplication:
             "integrated_services": [
                 "identity", "model_adapter", "conversation_context", "owner_memory",
                 "emotion_records", "functional_internal_state", "objectives", "private_task_plans",
-                "observation_gateway", "action_proposals", "audit",
+                "observation_gateway", "evidence_review", "learning_proposals", "action_proposals", "audit",
             ],
             "conversation_persistence": "memory_only",
             "durable_memory": "explicit_owner_scoped",
