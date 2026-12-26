@@ -154,6 +154,22 @@ class MochiApplication:
         """Assess all curated claims without changing their stored status."""
         return self.knowledge_confidence.assess_all()
 
+    def assess_knowledge_lifecycle(self) -> list[dict[str, Any]]:
+        """Find curated claims that need source rechecking or lifecycle review."""
+        return self.knowledge_reconciliation.assess_lifecycle(self.knowledge_ledger)
+
+    def decide_knowledge_lifecycle(
+        self, claim_id: str, decision: str, *, reason: str,
+        operator_authorized: bool, replacement_claim_id: str | None = None,
+    ) -> dict[str, Any]:
+        """Record an explicit, audited lifecycle decision for a curated claim."""
+        return self.knowledge_reconciliation.decide_lifecycle(
+            claim_id, decision, reason=reason,
+            operator_authorized=operator_authorized,
+            replacement_claim_id=replacement_claim_id,
+            ledger=self.knowledge_ledger,
+        )
+
     def create_learning_proposal(
         self, observation_id: str, proposed_knowledge: str, *, rationale: str,
         operator_authorized: bool,
