@@ -17,6 +17,7 @@ from .evidence_review import EvidenceReviewQueue
 from .ingestion import KnowledgeLedger
 from .learning_proposals import LearningProposalStore
 from .learning_advisor import LearningAdvisor
+from .knowledge_reconciliation import KnowledgeReconciliation
 from .supervisor import MochiSupervisor
 
 MAX_SESSIONS = 200
@@ -47,6 +48,9 @@ class MochiApplication:
             data_dir / "learning_proposals.json",
         )
         self.learning_advisor = LearningAdvisor(self.knowledge_ledger, self.evidence_reviews)
+        self.knowledge_reconciliation = KnowledgeReconciliation(
+            self.learning_proposals, data_dir / "curated_knowledge.json"
+        )
         self.supervisor = MochiSupervisor(runtime)
         self._sessions: dict[str, dict[str, Any]] = {}
         self._adapters: dict[str, Any] = {}
@@ -122,6 +126,21 @@ class MochiApplication:
         return self.learning_advisor.suggest(
             question, existing_knowledge=existing_knowledge, limit=limit,
         )
+
+    def admit_learning_proposal(
+        self, proposal_id: str, *, operator_authorized: bool,
+    ) -> dict[str, Any]:
+        """Admit an approved proposal as curated reference data, never model memory."""
+        return self.knowledge_reconciliation.admit_approved_proposal(
+            proposal_id, operator_authorized=operator_authorized,
+        )
+
+    def list_curated_knowledge(self) -> list[dict[str, Any]]:
+        return self.knowledge_reconciliation.list_claims()
+
+    def reconcile_knowledge(self) -> dict[str, Any]:
+        """Report possible claim conflicts without resolving them automatically."""
+        return self.knowledge_reconciliation.reconcile()
 
     def create_learning_proposal(
         self, observation_id: str, proposed_knowledge: str, *, rationale: str,
@@ -385,7 +404,7 @@ class MochiApplication:
             "integrated_services": [
                 "identity", "model_adapter", "conversation_context", "owner_memory",
                 "emotion_records", "functional_internal_state", "objectives", "private_task_plans",
-                "observation_gateway", "evidence_review", "learning_proposals", "action_proposals", "audit",
+                "observation_gateway", "evidence_review", "learning_proposals", "knowledge_reconciliation", "action_proposals", "audit",
             ],
             "conversation_persistence": "memory_only",
             "durable_memory": "explicit_owner_scoped",
