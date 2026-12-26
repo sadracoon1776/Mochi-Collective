@@ -12,6 +12,7 @@ from uuid import uuid4
 
 from .core import MochiRuntime
 from .emotions import EmotionStore
+from .supervisor import MochiSupervisor
 
 MAX_SESSIONS = 200
 MAX_HISTORY_MESSAGES = 20
@@ -30,7 +31,9 @@ class MochiApplication:
     ) -> None:
         self.runtime = runtime
         self.emotions = emotions or EmotionStore()
+        self.supervisor = MochiSupervisor(runtime)
         self._sessions: dict[str, dict[str, Any]] = {}
+        self._adapters: dict[str, Any] = {}
 
     def connect_agent(
         self,
@@ -50,11 +53,92 @@ class MochiApplication:
             introduction_source="mochi_application_host",
         )
         self.runtime.evaluate_agent(agent_id)
-        return self.runtime.register_agent(
+        connected = self.runtime.register_agent(
             agent_id=agent_id,
             identity=identity,
             adapter=adapter,
             consent=consent,
+            operator_authorized=operator_authorized,
+        )
+        self._adapters[agent_id] = adapter
+        return connected
+
+    def start_host(self, *, host_start_authorized: bool) -> dict[str, Any]:
+        """Start explicitly registered input services after host authorization."""
+        return self.supervisor.start(host_start_authorized=host_start_authorized)
+
+    def submit_observation(
+        self, agent_id: str, *, modality: str, content: str | dict[str, Any] | bytes,
+        source: str, consent: bool, operator_authorized: bool,
+        media_type: str | None = None,
+    ) -> dict[str, Any]:
+        """Pass a consented host observation through the shared input gateway."""
+        if not self.supervisor.started:
+            raise RuntimeError("Start the authorized MOCHI host before submitting observations.")
+        return self.supervisor.gateway.submit(
+            agent_id, modality=modality, content=content, source=source,
+            consent=consent, operator_authorized=operator_authorized,
+            media_type=media_type,
+        )
+
+    def list_observations(self, agent_id: str) -> list[dict[str, Any]]:
+        return self.supervisor.gateway.list_for_agent(agent_id)
+
+    def create_plan(
+        self, agent_id: str, title: str, steps: list[str], *, rationale: str = "",
+    ) -> dict[str, Any]:
+        """Create a structured plan in the connected agent's private workspace."""
+        adapter = self._adapters.get(agent_id)
+        if adapter is None:
+            raise PermissionError("Task planning requires this application's connected agent.")
+        planner = self.runtime.task_planning_access(agent_id, adapter=adapter)
+        return planner.create_plan(title, steps, rationale=rationale)
+
+    def list_plans(self, agent_id: str) -> list[dict[str, Any]]:
+        adapter = self._adapters.get(agent_id)
+        if adapter is None:
+            raise PermissionError("Task planning requires this application's connected agent.")
+        return self.runtime.task_planning_access(agent_id, adapter=adapter).list_plans()
+
+    def propose_objective(self, agent_id: str, objective: str, *, rationale: str) -> dict[str, Any]:
+        adapter = self._adapters.get(agent_id)
+        if adapter is None:
+            raise PermissionError("Objective access requires this application's connected agent.")
+        return self.runtime.objective_access(agent_id, adapter=adapter).propose(
+            objective, rationale=rationale
+        )
+
+    def list_objective_proposals(self, agent_id: str) -> list[dict[str, Any]]:
+        adapter = self._adapters.get(agent_id)
+        if adapter is None:
+            raise PermissionError("Objective access requires this application's connected agent.")
+        return self.runtime.objective_access(agent_id, adapter=adapter).proposals()
+
+    def propose_action(
+        self, agent_id: str, *, action_type: str, summary: str, rationale: str,
+        requested_permissions: list[str], payload: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        """Submit a review-only action proposal; this method never executes it."""
+        adapter = self._adapters.get(agent_id)
+        if adapter is None:
+            raise PermissionError("Action proposals require this application's connected agent.")
+        return self.runtime.action_proposal_access(agent_id, adapter=adapter).propose(
+            action_type, summary, rationale, requested_permissions, payload
+        )
+
+    def list_action_proposals(self, agent_id: str) -> list[dict[str, Any]]:
+        adapter = self._adapters.get(agent_id)
+        if adapter is None:
+            raise PermissionError("Action proposals require this application's connected agent.")
+        return self.runtime.action_proposal_access(agent_id, adapter=adapter).list_proposals()
+
+    def review_action_proposal(
+        self, agent_id: str, proposal_id: str, *, accept: bool, reason: str,
+        operator_authorized: bool,
+    ) -> dict[str, Any]:
+        """Record an operator review; approval still does not execute an action."""
+        return self.runtime.review_action_proposal(
+            agent_id, proposal_id, accept=accept, reason=reason,
             operator_authorized=operator_authorized,
         )
 
@@ -214,7 +298,13 @@ class MochiApplication:
                 }
                 for item in agents
             ],
+            "host_services_started": self.supervisor.started,
             "active_conversations": len(self._sessions),
+            "integrated_services": [
+                "identity", "model_adapter", "conversation_context", "owner_memory",
+                "emotion_records", "objectives", "private_task_plans",
+                "observation_gateway", "action_proposals", "audit",
+            ],
             "conversation_persistence": "memory_only",
             "durable_memory": "explicit_owner_scoped",
             "actions": "proposal_and_operator_review_only",
