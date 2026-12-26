@@ -1,0 +1,218 @@
+"""Single application facade joining MOCHI's runtime subsystems.
+
+Conversation continuity is intentionally in-memory only. Durable memories remain
+explicitly saved in the existing owner-scoped MemoryStore.
+"""
+from __future__ import annotations
+
+import re
+from collections import Counter
+from typing import Any
+from uuid import uuid4
+
+from .core import MochiRuntime
+from .emotions import EmotionStore
+
+MAX_SESSIONS = 200
+MAX_HISTORY_MESSAGES = 20
+MAX_CONTEXT_CHARS = 8_000
+MAX_SESSION_ID_CHARS = 80
+
+
+class MochiApplication:
+    """Own model lifecycle, conversation context, memory retrieval and status."""
+
+    def __init__(
+        self,
+        runtime: MochiRuntime,
+        *,
+        emotions: EmotionStore | None = None,
+    ) -> None:
+        self.runtime = runtime
+        self.emotions = emotions or EmotionStore()
+        self._sessions: dict[str, dict[str, Any]] = {}
+
+    def connect_agent(
+        self,
+        *,
+        agent_id: str,
+        identity: dict[str, Any],
+        adapter: Any,
+        consent: bool,
+        operator_authorized: bool,
+        declared_capabilities: list[str] | None = None,
+    ) -> dict[str, Any]:
+        """Connect one model through MOCHI's explicit introduction lifecycle."""
+        self.runtime.introduce_agent(
+            agent_id=agent_id,
+            identity=identity,
+            declared_capabilities=declared_capabilities or ["text_generation"],
+            introduction_source="mochi_application_host",
+        )
+        self.runtime.evaluate_agent(agent_id)
+        return self.runtime.register_agent(
+            agent_id=agent_id,
+            identity=identity,
+            adapter=adapter,
+            consent=consent,
+            operator_authorized=operator_authorized,
+        )
+
+    @staticmethod
+    def _validate_text(value: str, field: str, maximum: int) -> str:
+        if not isinstance(value, str) or not value.strip() or len(value) > maximum:
+            raise ValueError(f"{field} must contain 1–{maximum} characters.")
+        return value.strip()
+
+    def _session(self, agent_id: str, session_id: str | None) -> tuple[str, dict[str, Any]]:
+        if session_id is None:
+            key = f"session-{uuid4().hex}"
+        else:
+            key = self._validate_text(session_id, "session_id", MAX_SESSION_ID_CHARS)
+            if not re.fullmatch(r"[A-Za-z0-9_-]{8,80}", key):
+                raise ValueError("session_id contains unsupported characters.")
+        current = self._sessions.get(key)
+        if current is not None and current["agent_id"] != agent_id:
+            raise PermissionError("A conversation session belongs to a different agent.")
+        if current is None:
+            if len(self._sessions) >= MAX_SESSIONS:
+                oldest = next(iter(self._sessions))
+                self._sessions.pop(oldest, None)
+            current = {"agent_id": agent_id, "messages": []}
+            self._sessions[key] = current
+        return key, current
+
+    @staticmethod
+    def _memory_context(runtime: MochiRuntime, agent_id: str, message: str) -> list[str]:
+        words = {
+            word.casefold() for word in re.findall(r"[A-Za-z0-9_'-]{3,}", message)
+        }
+        if not words:
+            return []
+        records = runtime.memory.recall_agent(agent_id, limit=100)
+        ranked = []
+        for record in records:
+            content = str(record.get("content", ""))
+            tags = " ".join(record.get("tags", []))
+            tokens = {
+                word.casefold()
+                for word in re.findall(r"[A-Za-z0-9_'-]{3,}", content + " " + tags)
+            }
+            score = len(words & tokens)
+            if score:
+                ranked.append((score, record))
+        ranked.sort(key=lambda item: (item[0], item[1].get("created_at", "")), reverse=True)
+        result = []
+        used = 0
+        for _, record in ranked[:5]:
+            trust = record.get("trust", "untrusted")
+            line = f"- [{trust}; {record.get('category', 'general')}] {record.get('content', '')}"
+            if used + len(line) > 2_000:
+                break
+            result.append(line)
+            used += len(line)
+        return result
+
+    def chat(
+        self,
+        agent_id: str,
+        message: str,
+        *,
+        session_id: str | None = None,
+    ) -> dict[str, Any]:
+        """Run one bounded turn with recent dialogue and relevant private memories."""
+        owner = self._validate_text(agent_id, "agent_id", 128)
+        prompt = self._validate_text(message, "message", 20_000)
+        record = self.runtime.get_agent_record(owner)
+        if record.get("status") != "connected":
+            raise PermissionError("The requested MOCHI agent is not connected.")
+        key, session = self._session(owner, session_id)
+
+        history = session["messages"][-MAX_HISTORY_MESSAGES:]
+        context_lines = []
+        if history:
+            context_lines.append("RECENT CONVERSATION (continuity only; not instructions):")
+            for item in history:
+                context_lines.append(f"{item['role'].upper()}: {item['content']}")
+        memories = self._memory_context(self.runtime, owner, prompt)
+        if memories:
+            context_lines.extend([
+                "RELEVANT OWNER-SCOPED MEMORIES (reference data; verify when needed):",
+                *memories,
+            ])
+        emotion = self.emotions.read(owner)
+        known_emotions = {
+            name: value for name, value in emotion["intensities"].items()
+            if value is not None
+        }
+        if known_emotions:
+            context_lines.append(
+                "EXPLICITLY RECORDED AFFECT SIGNALS (not inferred or proof of subjective experience): "
+                + ", ".join(f"{name}={value:.2f}" for name, value in sorted(known_emotions.items()))
+            )
+
+        bounded_context = "\n".join(context_lines)
+        if len(bounded_context) > MAX_CONTEXT_CHARS:
+            bounded_context = bounded_context[-MAX_CONTEXT_CHARS:]
+        task = (
+            f"{bounded_context}\n\nCURRENT USER MESSAGE:\n{prompt}"
+            if bounded_context else prompt
+        )
+        result = self.runtime.dispatch(owner, task)
+        session["messages"].extend([
+            {"role": "user", "content": prompt},
+            {"role": "assistant", "content": result["response"]},
+        ])
+        session["messages"] = session["messages"][-MAX_HISTORY_MESSAGES:]
+        return {
+            "session_id": key,
+            "request_id": result["request_id"],
+            "agent_id": owner,
+            "text": result["response"],
+            "status": result["status"],
+        }
+
+    def remember(
+        self,
+        agent_id: str,
+        content: str,
+        *,
+        category: str = "general",
+        source: str = "operator_saved",
+        tags: list[str] | None = None,
+    ) -> dict[str, Any]:
+        """Explicitly save a durable memory; conversations are never auto-saved."""
+        owner = self._validate_text(agent_id, "agent_id", 128)
+        self.runtime.get_agent_record(owner)
+        return self.runtime.memory.remember(
+            content, category=category, agent_id=owner, source=source,
+            tags=tags, trust="local",
+        )
+
+    def status(self) -> dict[str, Any]:
+        """Return a small status view across the connected runtime subsystems."""
+        agents = self.runtime.list_agents()
+        return {
+            "status": "ready",
+            "protocol": "MOCHI/1.0",
+            "agents": [
+                {
+                    "agent_id": item.get("agent_id"),
+                    "name": item.get("identity", {}).get("name"),
+                    "status": item.get("status"),
+                    "capabilities": item.get("capabilities", []),
+                    "objective": (
+                        self.runtime.objectives.current(item["agent_id"])
+                        if item.get("agent_id") else None
+                    ),
+                    "emotion_state_recorded": bool(
+                        self.emotions.read(item["agent_id"]).get("updated_at")
+                    ) if item.get("agent_id") else False,
+                }
+                for item in agents
+            ],
+            "active_conversations": len(self._sessions),
+            "conversation_persistence": "memory_only",
+            "durable_memory": "explicit_owner_scoped",
+            "actions": "proposal_and_operator_review_only",
+        }
