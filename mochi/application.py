@@ -6,6 +6,7 @@ explicitly saved in the existing owner-scoped MemoryStore.
 from __future__ import annotations
 
 import re
+from pathlib import Path
 from collections import Counter
 from typing import Any
 from uuid import uuid4
@@ -30,7 +31,8 @@ class MochiApplication:
         emotions: EmotionStore | None = None,
     ) -> None:
         self.runtime = runtime
-        self.emotions = emotions or EmotionStore()
+        emotion_path = Path(runtime.memory.path).parent / "emotions.json"
+        self.emotions = emotions or EmotionStore(emotion_path)
         self.supervisor = MochiSupervisor(runtime)
         self._sessions: dict[str, dict[str, Any]] = {}
         self._adapters: dict[str, Any] = {}
