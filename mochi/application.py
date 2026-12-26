@@ -237,6 +237,22 @@ class MochiApplication:
                 + ", ".join(f"{name}={value:.2f}" for name, value in sorted(known_emotions.items()))
             )
 
+        # Functional state is a separate, host-derived operational estimate.
+        # It must never be presented as emotion, identity, or proof of experience.
+        functional_state = self.runtime.internal_state.read(owner)
+        known_functional_state = {
+            name: value for name, value in functional_state["values"].items()
+            if value is not None
+        }
+        if known_functional_state:
+            context_lines.append(
+                "HOST-DERIVED FUNCTIONAL STATE (operational estimates only; not emotions): "
+                + ", ".join(
+                    f"{name}={value:.2f}"
+                    for name, value in sorted(known_functional_state.items())
+                )
+            )
+
         bounded_context = "\n".join(context_lines)
         # The runtime enforces a 20k task limit. Preserve the current user
         # message first, then fit the newest context into the remaining budget.
@@ -297,6 +313,10 @@ class MochiApplication:
                     "emotion_state_recorded": bool(
                         self.emotions.read(item["agent_id"]).get("updated_at")
                     ) if item.get("agent_id") else False,
+                    "functional_state_updated_at": (
+                        self.runtime.internal_state.read(item["agent_id"]).get("updated_at")
+                        if item.get("agent_id") else None
+                    ),
                 }
                 for item in agents
             ],
@@ -304,7 +324,7 @@ class MochiApplication:
             "active_conversations": len(self._sessions),
             "integrated_services": [
                 "identity", "model_adapter", "conversation_context", "owner_memory",
-                "emotion_records", "objectives", "private_task_plans",
+                "emotion_records", "functional_internal_state", "objectives", "private_task_plans",
                 "observation_gateway", "action_proposals", "audit",
             ],
             "conversation_persistence": "memory_only",
