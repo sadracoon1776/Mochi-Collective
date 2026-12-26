@@ -22,7 +22,50 @@ python -m MOCHI.launch --retrain --steps 3000
 ```
 
 The browser extension talks to `http://127.0.0.1:8000/chat`. Reload the
-unpacked extension after updating its files.
+unpacked extension after updating its files. It stores only a random session ID
+in browser extension storage; recent conversation turns are held in memory by
+the running MOCHI process and are discarded when it stops.
+
+## One connected application
+
+The browser bridge now calls `MochiApplication`, which connects the same
+runtime-owned agent lifecycle, identity prompt, owner-scoped memory retrieval,
+explicit emotion records, objectives/status, and conversation context. Durable
+memories are not automatically created from chat; use an explicit save flow in
+a trusted host integration. Conversation history is memory-only.
+
+The server exposes:
+- `GET /health` — provider and protocol health.
+- `GET /status` — connected agents, objectives, emotion-record status, and
+  subsystem overview.
+- `POST /chat` — bounded chat with optional session continuity.
+
+The server binds to loopback, checks the Host header, rejects ordinary web
+origins, and permits extension-origin CORS. Set `MOCHI_EXTENSION_ID` to pin
+the exact unpacked extension ID when desired.
+
+## Model selection
+
+Local is the default:
+
+```powershell
+$env:MOCHI_MODEL_PROVIDER = "local"
+python -m MOCHI.server
+```
+
+An OpenAI-compatible HTTPS endpoint can be selected explicitly:
+
+```powershell
+$env:MOCHI_MODEL_PROVIDER = "remote"
+$env:MOCHI_MODEL_BASE_URL = "https://your-provider.example/v1"
+$env:MOCHI_MODEL_NAME = "your-model"
+$env:MOCHI_MODEL_API_KEY = "your-secret"
+python -m MOCHI.server
+```
+
+Remote mode is opt-in; the default does not send prompts off-device. Keep
+provider secrets in environment variables or a local secret manager, never in
+the repository.
 
 ## Data and model files
 
