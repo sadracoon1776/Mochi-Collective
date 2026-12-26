@@ -17,6 +17,7 @@ from run import build_runtime
 from mochi.application import MochiApplication
 from mochi.emotions import EmotionStore
 from .local_model_provider import LocalTinyModelAdapter
+from mochi.model_provider import OpenAICompatibleAdapter
 
 HOST, DEFAULT_PORT, MAX_BODY_BYTES = "127.0.0.1", 8000, 24_000
 AGENT_ID = "mochi-local"
@@ -30,6 +31,16 @@ def build_application() -> MochiApplication:
     runtime = build_runtime()
     emotions = EmotionStore(Path(runtime.registry_path).parent / "emotions.json")
     application = MochiApplication(runtime, emotions=emotions)
+    provider_name = os.environ.get("MOCHI_MODEL_PROVIDER", "local").strip().lower()
+    if provider_name == "local":
+        adapter = LocalTinyModelAdapter(checkpoint)
+        model_label = "local-experimental"
+    elif provider_name == "remote":
+        adapter = OpenAICompatibleAdapter.from_environment()
+        model_label = os.environ.get("MOCHI_MODEL_NAME", "remote-compatible")
+    else:
+        raise ValueError("MOCHI_MODEL_PROVIDER must be 'local' or 'remote'.")
+    application.model_info = {"provider": provider_name, "model": model_label}
     identity = {
         "name": "Mochi",
         "role": "local-first assistant",
@@ -38,7 +49,7 @@ def build_application() -> MochiApplication:
     application.connect_agent(
         agent_id=AGENT_ID,
         identity=identity,
-        adapter=LocalTinyModelAdapter(checkpoint),
+        adapter=adapter,
         consent=True,
         operator_authorized=True,
         declared_capabilities=["text_generation"],
@@ -112,7 +123,8 @@ class MochiHandler(BaseHTTPRequestHandler):
             return self._send_json(200, {
                 "status": "ready",
                 "agent": AGENT_ID,
-                "model": "local-experimental",
+                "model": self.application.model_info["model"],
+                "provider": self.application.model_info["provider"],
                 "protocol": "MOCHI/1.0",
             })
         if path == "/status":
@@ -163,6 +175,7 @@ def main() -> int:
         raise ValueError("MOCHI_LOCAL_PORT must be between 1 and 65535.")
     server = HTTPServer((HOST, port), MochiHandler)
     print(f"MOCHI application listening on http://{HOST}:{port}")
+    print(f"Model provider: {application.model_info['provider']} ({application.model_info['model']})")
     print("Conversation continuity is memory-only; durable memories require explicit saving.")
     print("The model has text-generation capability only; no host tools are exposed.")
     try:
