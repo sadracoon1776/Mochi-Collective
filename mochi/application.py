@@ -18,6 +18,7 @@ from .ingestion import KnowledgeLedger
 from .learning_proposals import LearningProposalStore
 from .learning_advisor import LearningAdvisor
 from .knowledge_reconciliation import KnowledgeReconciliation
+from .knowledge_confidence import KnowledgeConfidence
 from .supervisor import MochiSupervisor
 
 MAX_SESSIONS = 200
@@ -50,6 +51,9 @@ class MochiApplication:
         self.learning_advisor = LearningAdvisor(self.knowledge_ledger, self.evidence_reviews)
         self.knowledge_reconciliation = KnowledgeReconciliation(
             self.learning_proposals, data_dir / "curated_knowledge.json"
+        )
+        self.knowledge_confidence = KnowledgeConfidence(
+            self.knowledge_reconciliation, self.knowledge_ledger, self.evidence_reviews
         )
         self.supervisor = MochiSupervisor(runtime)
         self._sessions: dict[str, dict[str, Any]] = {}
@@ -141,6 +145,14 @@ class MochiApplication:
     def reconcile_knowledge(self) -> dict[str, Any]:
         """Report possible claim conflicts without resolving them automatically."""
         return self.knowledge_reconciliation.reconcile()
+
+    def assess_knowledge_confidence(self, claim_id: str) -> dict[str, Any]:
+        """Explain the current evidence coverage for one curated claim."""
+        return self.knowledge_confidence.assess(claim_id)
+
+    def assess_all_knowledge_confidence(self) -> list[dict[str, Any]]:
+        """Assess all curated claims without changing their stored status."""
+        return self.knowledge_confidence.assess_all()
 
     def create_learning_proposal(
         self, observation_id: str, proposed_knowledge: str, *, rationale: str,
