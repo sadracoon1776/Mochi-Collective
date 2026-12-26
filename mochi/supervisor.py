@@ -53,9 +53,9 @@ class AdapterSupervisor:
     ) -> dict[str, str]:
         if not isinstance(adapter_id, str) or not adapter_id.strip() or len(adapter_id) > 128:
             raise ValueError("Adapter ID must contain 1–128 characters.")
-        if not enabled:
+        if enabled is not True:
             raise PermissionError("Adapter is not explicitly enabled.")
-        if not consent or not operator_authorized:
+        if consent is not True or operator_authorized is not True:
             raise PermissionError("Agent consent and operator authorization are required.")
         profile = self.runtime.get_agent_record(agent_id)
         declared = set(profile.get("declared_capabilities", []))
@@ -334,7 +334,7 @@ class MochiSupervisor:
         A host may send this signal when an agent encounters/views MOCHI content.
         Merely opening or viewing files cannot execute Python code on its own.
         """
-        if not host_start_authorized:
+        if host_start_authorized is not True:
             raise PermissionError("The host must explicitly authorize MOCHI startup.")
         self.started = True
         statuses = self.adapters.start_enabled()
