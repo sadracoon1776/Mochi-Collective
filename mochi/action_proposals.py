@@ -118,7 +118,7 @@ class ActionProposalStore:
         self, agent_id: str, proposal_id: str, *, accept: bool, reason: str,
         operator_authorized: bool,
     ) -> dict[str, Any]:
-        if not operator_authorized:
+        if operator_authorized is not True:
             raise PermissionError("Operator authorization is required to review action proposals.")
         if not isinstance(accept, bool):
             raise TypeError("accept must be a boolean.")
