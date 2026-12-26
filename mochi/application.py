@@ -158,6 +158,10 @@ class MochiApplication:
         """Find curated claims that need source rechecking or lifecycle review."""
         return self.knowledge_reconciliation.assess_lifecycle(self.knowledge_ledger)
 
+    def list_knowledge_lifecycle_history(self, claim_id: str | None = None) -> list[dict[str, Any]]:
+        """Return the append-only operator decision history for curated claims."""
+        return self.knowledge_reconciliation.list_lifecycle_history(claim_id)
+
     def decide_knowledge_lifecycle(
         self, claim_id: str, decision: str, *, reason: str,
         operator_authorized: bool, replacement_claim_id: str | None = None,
