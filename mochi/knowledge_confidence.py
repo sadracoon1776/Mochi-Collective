@@ -152,6 +152,10 @@ class KnowledgeConfidence:
         for other in claims:
             if other["claim_id"] == claim["claim_id"]:
                 continue
+            # Stale or otherwise invalid evidence must not be presented as an
+            # active conflicting source.
+            if not self._evidence(other)["valid"]:
+                continue
             if _possible_conflict(claim["statement"], other["statement"]):
                 conflicts.append(other["claim_id"])
 
