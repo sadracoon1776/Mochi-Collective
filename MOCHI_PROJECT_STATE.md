@@ -93,3 +93,11 @@ The first autonomy slice adds `mochi/autonomy.py`, a bounded, interruptible cont
 The existing `AgentAdapter` protocol in `mochi/core.py` is the model socket. A provider adapter now implements that contract in `mochi/model_provider.py` using the OpenAI-compatible chat-completions format and Python's standard library. It reads credentials only from environment variables, requires HTTPS, bounds request/response sizes and timeouts, and avoids leaking provider response bodies in errors. Tests are in `tests/test_model_provider.py`.
 
 This is not yet a deployed GitHub Actions agent. The next slice is a manually triggered GitHub Actions wake workflow and a safe initialization path. Before unattended scheduling, design private persistent state: GitHub-hosted runners are ephemeral, and private memories must not be committed to a public repository or exposed in logs. No provider credentials have been configured and no external model has been contacted by this change.
+
+## Uppercase local-model CI coverage — 2026-12-25
+
+The canonical uppercase model now has a dedicated regression file at `tests/test_uppercase_model.py`. It verifies corpus paragraph deduplication, missing-source reporting, manifest/hash output, and (when PyTorch is installed) a temporary one-step training run followed by safe checkpoint reload and generation through `LocalModelAdapter`. All generated corpus/checkpoint files live in temporary directories.
+
+The GitHub Actions workflow has a separate CPU-only PyTorch job for this path. The normal framework matrix remains independent of PyTorch and now compiles `MOCHI/model/*.py`. This is pipeline/integration coverage, not evidence that the character-level model is instruction-following or capable of reliable reasoning. Model quality, curated training data, evaluation benchmarks, and security boundaries remain separate work.
+
+**Repository commit policy:** keep development changes committed directly to `main`; do not create feature branches or pull requests for this project. Inspect the resulting commit and CI run before treating a change as verified.
