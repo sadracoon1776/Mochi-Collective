@@ -75,13 +75,14 @@ class AdapterSupervisor:
                 "operator_authorized": operator_authorized,
                 "enabled": True,
                 "stop_requested": False,
+                "generation": 0,
                 "status": "registered",
                 "last_error": None,
                 "restarts": 0,
             }
         return {"adapter_id": key, "agent_id": agent_id, "status": "registered"}
 
-    def _receive(self, adapter_id: str, **observation: Any) -> None:
+    def _receive(self, adapter_id: str, generation: int, **observation: Any) -> None:
         # Accept only callbacks belonging to an active start lifecycle. A
         # retained callback from a stopped/failed adapter is stale untrusted input.
         with self._lock:
@@ -90,6 +91,7 @@ class AdapterSupervisor:
                 entry is None
                 or not entry["enabled"]
                 or entry["stop_requested"]
+                or entry["generation"] != generation
                 or entry["status"] not in {"starting", "running"}
                 or self._stopping.is_set()
             ):
@@ -108,10 +110,10 @@ class AdapterSupervisor:
             operator_authorized=authorized,
         )
 
-    def _disconnected(self, adapter_id: str, reason: str) -> None:
+    def _disconnected(self, adapter_id: str, generation: int, reason: str) -> None:
         with self._lock:
             entry = self._adapters.get(adapter_id)
-            if entry is None or entry["stop_requested"] or self._stopping.is_set():
+            if (entry is None or entry["stop_requested"] or entry["generation"] != generation or self._stopping.is_set()):
                 return
             if entry["status"] not in {"starting", "running"}:
                 return
@@ -166,6 +168,8 @@ class AdapterSupervisor:
                 adapter = None
             else:
                 already_running = False
+                entry["generation"] += 1
+                generation = entry["generation"]
                 adapter = entry["adapter"]
                 entry["status"] = "starting"
                 entry["last_error"] = None
@@ -173,21 +177,23 @@ class AdapterSupervisor:
             return self.status(adapter_id)
         try:
             adapter.start(
-                lambda **item: self._receive(adapter_id, **item),
-                lambda reason: self._disconnected(adapter_id, reason),
+                lambda **item: self._receive(adapter_id, generation, **item),
+                lambda reason: self._disconnected(adapter_id, generation, reason),
             )
         except Exception as exc:
             with self._lock:
-                entry["status"] = "failed"
-                entry["last_error"] = type(exc).__name__
+                if entry["generation"] == generation:
+                    entry["status"] = "failed"
+                    entry["last_error"] = type(exc).__name__
             return self.status(adapter_id)
         with self._lock:
-            # stop() may have been requested while adapter.start() was running.
-            if entry["stop_requested"] or self._stopping.is_set():
-                entry["status"] = "stopping"
-            else:
-                entry["status"] = "running"
-                entry["last_error"] = None
+            # A stop or newer start invalidates this lifecycle generation.
+            if entry["generation"] == generation:
+                if entry["stop_requested"] or self._stopping.is_set():
+                    entry["status"] = "stopping"
+                else:
+                    entry["status"] = "running"
+                    entry["last_error"] = None
         return self.status(adapter_id)
 
     def start_enabled(self) -> list[dict[str, Any]]:
@@ -284,22 +290,26 @@ class AdapterSupervisor:
                 if entry is None:
                     raise KeyError(f"Unknown adapter: {key!r}")
                 entry["stop_requested"] = True
+                entry["generation"] += 1
+                stop_generation = entry["generation"]
                 entry["status"] = "stopping"
-                entries.append((key, entry))
+                entries.append((key, entry, stop_generation))
 
         errors: list[tuple[str, Exception]] = []
-        for key, entry in entries:
+        for key, entry, stop_generation in entries:
             try:
                 entry["adapter"].stop()
             except Exception as exc:
                 errors.append((key, exc))
                 with self._lock:
-                    entry["status"] = "failed"
-                    entry["last_error"] = type(exc).__name__
+                    if entry["generation"] == stop_generation:
+                        entry["status"] = "failed"
+                        entry["last_error"] = type(exc).__name__
             else:
                 with self._lock:
-                    entry["status"] = "stopped"
-                    entry["last_error"] = None
+                    if entry["generation"] == stop_generation:
+                        entry["status"] = "stopped"
+                        entry["last_error"] = None
         if errors:
             key, error = errors[0]
             raise RuntimeError(f"Adapter {key!r} failed to stop ({type(error).__name__}).") from error
