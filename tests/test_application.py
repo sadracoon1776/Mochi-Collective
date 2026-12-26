@@ -54,7 +54,7 @@ class MochiApplicationTests(unittest.TestCase):
         self.assertNotIn("moon gardens", self.adapter.calls[2][1])
 
     def test_relevant_owner_memory_is_added_to_context(self):
-        self.app.remember("The greenhouse project uses moon gardens.", category="project")
+        self.app.remember("mochi-test", "The greenhouse project uses moon gardens.", category="project")
         self.app.chat("mochi-test", "Tell me about the greenhouse project.")
         self.assertIn("moon gardens", self.adapter.calls[0][1])
         self.assertIn("RELEVANT OWNER-SCOPED MEMORIES", self.adapter.calls[0][1])
