@@ -93,7 +93,7 @@ class MochiApplicationTests(unittest.TestCase):
     def test_action_proposals_require_review_and_are_not_executed(self):
         proposal = self.app.propose_action(
             "mochi-test",
-            action_type="workspace_change",
+            action_type="request_code_change",
             summary="Create a draft configuration",
             rationale="The operator may review this proposed change.",
             requested_permissions=["workspace.write"],
@@ -104,7 +104,7 @@ class MochiApplicationTests(unittest.TestCase):
             "mochi-test", proposal["proposal_id"], accept=True,
             reason="Reviewed in integration test", operator_authorized=True,
         )
-        self.assertEqual(reviewed["status"], "accepted")
+        self.assertEqual(reviewed["status"], "accepted_for_follow_up")
         self.assertNotIn("executed", reviewed)
 
     def test_observation_gateway_requires_host_start_consent_and_authorization(self):
