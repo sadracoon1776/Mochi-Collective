@@ -152,8 +152,11 @@ class MochiApplication:
             )
 
         bounded_context = "\n".join(context_lines)
-        if len(bounded_context) > MAX_CONTEXT_CHARS:
-            bounded_context = bounded_context[-MAX_CONTEXT_CHARS:]
+        # The runtime enforces a 20k task limit. Preserve the current user
+        # message first, then fit the newest context into the remaining budget.
+        context_budget = max(0, min(MAX_CONTEXT_CHARS, 19_900 - len(prompt)))
+        if len(bounded_context) > context_budget:
+            bounded_context = bounded_context[-context_budget:] if context_budget else ""
         task = (
             f"{bounded_context}\n\nCURRENT USER MESSAGE:\n{prompt}"
             if bounded_context else prompt
