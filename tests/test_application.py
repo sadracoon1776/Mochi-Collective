@@ -73,6 +73,57 @@ class MochiApplicationTests(unittest.TestCase):
         self.assertIn("curious=0.70", self.adapter.calls[0][1])
         self.assertIn("not inferred", self.adapter.calls[0][1])
 
+    def test_plans_and_objectives_use_the_same_owner_scoped_runtime(self):
+        plan = self.app.create_plan(
+            "Build a connected assistant",
+            ["Connect memory", "Connect planning", "Verify permissions"],
+            rationale="Integration regression test",
+        )
+        self.assertEqual(plan["status"], "draft")
+        self.assertEqual(len(self.app.list_plans("mochi-test")), 1)
+        proposal = self.app.propose_objective(
+            "Improve safe integration", rationale="Keep subsystems connected."
+        )
+        self.assertEqual(proposal["status"], "pending_agent_decision")
+        self.assertEqual(len(self.app.list_objective_proposals("mochi-test")), 1)
+
+    def test_action_proposals_require_review_and_are_not_executed(self):
+        proposal = self.app.propose_action(
+            "mochi-test",
+            action_type="workspace_change",
+            summary="Create a draft configuration",
+            rationale="The operator may review this proposed change.",
+            requested_permissions=["workspace.write"],
+            payload={"path": "drafts/config.json"},
+        )
+        self.assertEqual(proposal["status"], "pending_review")
+        reviewed = self.app.review_action_proposal(
+            "mochi-test", proposal["proposal_id"], accept=True,
+            reason="Reviewed in integration test", operator_authorized=True,
+        )
+        self.assertEqual(reviewed["status"], "accepted")
+        self.assertNotIn("executed", reviewed)
+
+    def test_observation_gateway_requires_host_start_consent_and_authorization(self):
+        with self.assertRaises(RuntimeError):
+            self.app.submit_observation(
+                "mochi-test", modality="text", content="test",
+                source="unit-test", consent=True, operator_authorized=True,
+            )
+        self.app.start_host(host_start_authorized=True)
+        with self.assertRaises(PermissionError):
+            self.app.submit_observation(
+                "mochi-test", modality="text", content="test",
+                source="unit-test", consent=False, operator_authorized=True,
+            )
+        observation = self.app.submit_observation(
+            "mochi-test", modality="text", content="A safe test observation.",
+            source="unit-test", consent=True, operator_authorized=True,
+        )
+        self.assertEqual(observation["modality"], "text")
+        self.assertEqual(len(self.app.list_observations("mochi-test")), 1)
+        self.assertTrue(self.app.status()["host_services_started"])
+
     def test_chat_history_is_not_persisted_as_durable_memory(self):
         self.app.chat("mochi-test", "This should remain only in this session.")
         self.assertEqual(self.runtime.memory.recall_agent("mochi-test"), [])
