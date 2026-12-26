@@ -1,5 +1,4 @@
-"""Experimental local MOCHI model components.
+"""Uppercase MOCHI owns the local model; lowercase mochi supplies host services.
 
-The production orchestration framework lives in the lowercase :mod:`mochi`
-package. This package contains optional local-model and dataset tooling.
+See MOCHI.model for architecture, training, corpus preparation and inference.
 """

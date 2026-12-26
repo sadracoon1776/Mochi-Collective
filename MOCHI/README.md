@@ -1,99 +1,57 @@
-# MOCHI local model pipeline
+# MOCHI — model-first architecture
 
-This directory contains the experimental local language-model path. The main
-runtime and agent lifecycle remain in the lowercase `mochi/` package.
+The uppercase `MOCHI/` directory is the canonical home of MOCHI's model:
+architecture, training, corpus preparation, checkpoint format and inference
+adapter all live in `MOCHI/model/`.
 
-## First run
+The lowercase `mochi/` package is the host framework around that model. It
+provides agent identity and lifecycle, prompt construction, memory, emotions,
+permissions, knowledge review, planning and safety boundaries. It does not own
+or replace the model. The model implements the framework's narrow
+`generate(system_prompt, message)` adapter contract.
 
-From the repository root:
+## Run
+
+From the repository root, run `MOCHI/MOCHI.bat` or:
 
 ```powershell
-python -m MOCHI.data_pipeline
-python -m MOCHI.train --steps 3000
-python -m MOCHI.server
+python -m MOCHI.launch
 ```
 
-Or run `MOCHI.bat` from Windows Explorer. The launcher prepares the corpus if
-needed, trains only when the new versioned checkpoint is absent, and starts the
-local runtime. To deliberately retrain:
+The launcher prepares source text from the files in this directory, checks
+whether the corpus changed, trains the local checkpoint if needed, and starts
+the loopback server. To retrain deliberately:
 
 ```powershell
 python -m MOCHI.launch --retrain --steps 3000
 ```
 
-The browser extension talks to `http://127.0.0.1:8000/chat`. Reload the
-unpacked extension after updating its files. It stores only a random session ID
-in browser extension storage; recent conversation turns are held in memory by
-the running MOCHI process and are discarded when it stops.
+Install PyTorch for the machine before first launch. The trainer selects CUDA
+when available and otherwise uses CPU. The current character-level transformer
+is experimental and is not a pretrained reasoning model. Raw books and word
+lists are not instruction-tuning data; better assistant behavior requires
+curated, licensed conversational examples and evaluation.
 
-## One connected application
+## Model layout
 
-The browser bridge now calls `MochiApplication`, which connects the same
-runtime-owned agent lifecycle, identity prompt, owner-scoped memory retrieval,
-explicit emotion records, objectives/status, and conversation context. Durable
-memories are not automatically created from chat; use an explicit save flow in
-a trusted host integration. Conversation history is memory-only. The extension's **Save last exchange to memory** button sends an explicit save request; closing the popup or chatting alone never creates durable memories.
+- `model/core.py`: architecture.
+- `model/provider.py`: safe checkpoint loading and generation adapter.
+- `model/corpus.py`: read-only source ingestion and corpus manifest.
+- `model/training.py`: training and versioned checkpoint creation.
+- `build/mochi_tiny_v1.pt`: generated checkpoint (not committed).
 
-The server exposes:
-- `GET /health` — provider and protocol health.
-- `GET /status` — connected agents, objectives, emotion-record status, and
-  subsystem overview.
-- `POST /chat` — bounded chat with optional session continuity.
-- `POST /memory` — explicitly save a memory; nothing is saved from chat automatically.
-- `GET /plans` and `POST /plans` — list and create private task plans.
-- `GET /objectives` and `POST /objectives` — list and submit objective proposals.
-- `GET /actions` and `POST /actions` — list and submit review-only action proposals. No action is executed by this API.
+The old top-level model module paths remain as compatibility shims. New code
+should import from `MOCHI.model`.
 
-The server binds to loopback, checks the Host header, rejects ordinary web
-origins, and permits extension-origin CORS. Set `MOCHI_EXTENSION_ID` to pin
-the exact unpacked extension ID when desired.
+## Host integration
 
-## Model selection
+`MOCHI/server.py` constructs the lowercase host framework and injects the
+uppercase model adapter. The browser extension talks to this single local
+application. The host composes identity and context; the model only generates
+text. No shell, filesystem, browser or arbitrary action tools are exposed to
+the model. Durable memory is saved only through an explicit save action.
 
-Local is the default:
-
-```powershell
-$env:MOCHI_MODEL_PROVIDER = "local"
-python -m MOCHI.server
-```
-
-An OpenAI-compatible HTTPS endpoint can be selected explicitly:
-
-```powershell
-$env:MOCHI_MODEL_PROVIDER = "remote"
-$env:MOCHI_MODEL_BASE_URL = "https://your-provider.example/v1"
-$env:MOCHI_MODEL_NAME = "your-model"
-$env:MOCHI_MODEL_API_KEY = "your-secret"
-python -m MOCHI.server
-```
-
-Remote mode is opt-in; the default does not send prompts off-device. Keep
-provider secrets in environment variables or a local secret manager, never in
-the repository.
-
-## Data and model files
-
-- Source text files are read without modification.
-- `build/corpus.txt` and `build/corpus_manifest.json` are generated by the
-  corpus pipeline. The manifest records source hashes and the prepared corpus
-  hash.
-- `build/mochi_tiny_v1.pt` is a versioned checkpoint containing the state
-  dictionary, vocabulary, architecture, and training metadata.
-- The old `tiny_llm.pt` and old training scripts are preserved for comparison;
-  they are not silently treated as compatible with the new checkpoint.
-
-Install a PyTorch build appropriate for the machine before training or running
-the local model. The core MOCHI framework and its tests do not require PyTorch.
-
-## Important limitation
-
-The included model is a small character-level experimental language model. It
-is not pretrained, does not have robust instruction-following or reasoning
-capability, and will likely produce low-quality text until substantially
-improved. The point of this pipeline is reproducible training and a working
-adapter boundary—not pretending this tiny model is already a capable assistant.
-
-The local server binds only to loopback, accepts bounded JSON chat requests,
-and connects through MOCHI's explicit agent lifecycle. The model receives no
-shell, filesystem, browser, or arbitrary tool access. Model output is treated
-as untrusted text.
+Local mode is the default and sends no prompts off-device. Remote mode is
+opt-in through `MOCHI_MODEL_PROVIDER=remote` and the documented
+`MOCHI_MODEL_BASE_URL`, `MOCHI_MODEL_NAME` and `MOCHI_MODEL_API_KEY`
+environment variables.
