@@ -176,6 +176,8 @@ class KnowledgeConfidence:
             "independent_source_count": len(origins),
             "sources": sources,
             "conflicts_with": conflicts,
+            "has_conflicts": bool(conflicts),
+            "is_outdated": outdated,
             "newest_source_age_days": age_days,
             "max_age_days": self.max_age_days,
             "reason": reason,
