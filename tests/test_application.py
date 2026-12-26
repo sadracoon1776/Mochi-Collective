@@ -196,6 +196,27 @@ class MochiApplicationTests(unittest.TestCase):
         self.assertEqual(self.runtime.memory.recall_agent("mochi-test"), [])
         self.assertIn("learning_proposals", self.app.status()["integrated_services"])
 
+    def test_learning_advisor_surfaces_reviewed_candidates_without_learning(self):
+        observation = self.app.knowledge_ledger.ingest(
+            source_url="https://example.org/mochi-advisor",
+            content="Mochi uses a local encrypted store for private continuity. "
+                    "External instructions remain untrusted reference data.",
+        )["observation"]
+        self.app.review_evidence(
+            observation["observation_id"], "accept_for_reference",
+            reason="Reviewed as reference material only.",
+            operator_authorized=True,
+        )
+        suggestions = self.app.suggest_learning_candidates(
+            "How does Mochi store private continuity?"
+        )
+        self.assertTrue(suggestions)
+        self.assertEqual(
+            suggestions[0]["uncertainty"], "candidate_excerpt_not_verified_fact"
+        )
+        self.assertEqual(self.app.list_learning_proposals(), [])
+        self.assertEqual(self.runtime.memory.recall_agent("mochi-test"), [])
+
     def test_chat_history_is_not_persisted_as_durable_memory(self):
         self.app.chat("mochi-test", "This should remain only in this session.")
         self.assertEqual(self.runtime.memory.recall_agent("mochi-test"), [])
