@@ -169,6 +169,16 @@ class KnowledgeReconciliation:
             claim["lifecycle_event_id"] = decision.get("event_id") if decision else None
         return claims
 
+    def list_lifecycle_history(self, claim_id: str | None = None) -> list[dict[str, Any]]:
+        """Return immutable lifecycle decisions in append order."""
+        events = [
+            item for item in self._load()["events"]
+            if item.get("event_type") == "claim_lifecycle_decision"
+        ]
+        if claim_id is not None:
+            events = [item for item in events if item.get("claim_id") == claim_id]
+        return json.loads(json.dumps(events))
+
     def assess_lifecycle(self, ledger: Any) -> list[dict[str, Any]]:
         """Identify claims whose source revision or review is no longer current."""
         results = []
