@@ -156,10 +156,86 @@ class KnowledgeReconciliation:
 
     def list_claims(self) -> list[dict[str, Any]]:
         events = self._load()["events"]
-        return [
-            json.loads(json.dumps(item))
-            for item in events if item.get("event_type") == "claim_admitted"
-        ]
+        claims = [json.loads(json.dumps(item)) for item in events if item.get("event_type") == "claim_admitted"]
+        latest: dict[str, dict[str, Any]] = {}
+        for event in events:
+            if event.get("event_type") == "claim_lifecycle_decision":
+                latest[event["claim_id"]] = event
+        for claim in claims:
+            decision = latest.get(claim["claim_id"])
+            claim["lifecycle_status"] = decision["resulting_status"] if decision else "active"
+            claim["lifecycle_updated_at"] = decision.get("decided_at") if decision else None
+            claim["lifecycle_event_id"] = decision.get("event_id") if decision else None
+        return claims
+
+    def assess_lifecycle(self, ledger: Any) -> list[dict[str, Any]]:
+        """Identify claims whose source revision or review is no longer current."""
+        results = []
+        for claim in self.list_claims():
+            observations = ledger.list_observations(source_url=claim.get("source_url"))
+            current = observations[-1] if observations else None
+            if claim["lifecycle_status"] in {"retired", "superseded"}:
+                status = claim["lifecycle_status"]
+            elif current is None:
+                status = "source_missing"
+            elif current.get("observation_id") != claim.get("observation_id") or current.get("content_hash") != claim.get("content_hash"):
+                status = "pending_recheck"
+            else:
+                status = claim["lifecycle_status"]
+            results.append({
+                "claim_id": claim["claim_id"], "statement": claim["statement"],
+                "lifecycle_status": status, "stored_lifecycle_status": claim["lifecycle_status"],
+                "source_url": claim.get("source_url"),
+                "claim_observation_id": claim.get("observation_id"),
+                "current_observation_id": current.get("observation_id") if current else None,
+                "current_content_hash": current.get("content_hash") if current else None,
+                "requires_operator_review": status in {"pending_recheck", "source_missing"},
+                "effect": "assessment_only_no_claim_or_memory_change",
+            })
+        return results
+
+    def decide_lifecycle(self, claim_id: str, decision: str, *, reason: str, operator_authorized: bool, ledger: Any, replacement_claim_id: str | None = None) -> dict[str, Any]:
+        """Append an explicit lifecycle decision; claim admission remains immutable."""
+        if not operator_authorized:
+            raise PermissionError("Explicit operator authorization is required.")
+        if not isinstance(reason, str) or not reason.strip() or len(reason) > 2000:
+            raise ValueError("A reason of 1–2000 characters is required.")
+        claims = self.list_claims()
+        claim = next((item for item in claims if item["claim_id"] == claim_id), None)
+        if claim is None:
+            raise KeyError(f"Unknown curated claim: {claim_id}")
+        if claim["lifecycle_status"] in {"retired", "superseded"}:
+            raise ValueError("This claim is already closed in its lifecycle.")
+        if decision not in {"reaffirm", "retire", "supersede"}:
+            raise ValueError("Decision must be reaffirm, retire, or supersede.")
+        if decision == "reaffirm":
+            observations = ledger.list_observations(source_url=claim.get("source_url"))
+            if not observations or observations[-1].get("observation_id") != claim.get("observation_id") or observations[-1].get("content_hash") != claim.get("content_hash"):
+                raise ValueError("A stale claim cannot be reaffirmed; review current source evidence first.")
+            review = next((item for item in self.proposals.reviews.list_queue(status="accept_for_reference") if item.get("observation_id") == claim.get("observation_id") and item.get("content_hash") == claim.get("content_hash")), None)
+            if review is None:
+                raise ValueError("Current source revision requires an accepted review before reaffirmation.")
+            resulting_status = "active"
+        elif decision == "retire":
+            resulting_status = "retired"
+        else:
+            replacement = next((item for item in claims if item["claim_id"] == replacement_claim_id), None)
+            if not replacement or replacement["claim_id"] == claim_id:
+                raise ValueError("A distinct, admitted replacement claim is required.")
+            if replacement["lifecycle_status"] in {"retired", "superseded"}:
+                raise ValueError("Replacement claim must be active.")
+            resulting_status = "superseded"
+        data = self._load()
+        event = self._append(data, {
+            "event_type": "claim_lifecycle_decision", "event_id": f"lifecycle-{uuid4().hex[:12]}",
+            "claim_id": claim_id, "decision": decision, "reason": reason.strip(),
+            "replacement_claim_id": replacement_claim_id if decision == "supersede" else None,
+            "resulting_status": resulting_status, "decided_at": _now(),
+            "decided_by": "authorized_operator",
+            "effect": "lifecycle_metadata_only_no_memory_or_model_change",
+        })
+        self._save(data)
+        return json.loads(json.dumps(event))
 
     def reconcile(self) -> dict[str, Any]:
         """Return possible pairwise conflicts; never modify claim status."""
