@@ -77,6 +77,7 @@ class MochiApplicationTests(unittest.TestCase):
         self.assertIn("not inferred", self.adapter.calls[0][1])
 
     def test_plans_and_objectives_use_the_same_owner_scoped_runtime(self):
+        # The facade receives an explicit owner; no implicit cross-agent routing.
         plan = self.app.create_plan(
             "mochi-test",
             "Build a connected assistant",
