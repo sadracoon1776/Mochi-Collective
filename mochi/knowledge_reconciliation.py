@@ -182,7 +182,13 @@ class KnowledgeReconciliation:
             elif current.get("observation_id") != claim.get("observation_id") or current.get("content_hash") != claim.get("content_hash"):
                 status = "pending_recheck"
             else:
-                status = claim["lifecycle_status"]
+                accepted_review = next(
+                    (item for item in self.proposals.reviews.list_queue(status="accept_for_reference")
+                     if item.get("observation_id") == current.get("observation_id")
+                     and item.get("content_hash") == current.get("content_hash")),
+                    None,
+                )
+                status = claim["lifecycle_status"] if accepted_review else "pending_recheck"
             results.append({
                 "claim_id": claim["claim_id"], "statement": claim["statement"],
                 "lifecycle_status": status, "stored_lifecycle_status": claim["lifecycle_status"],
@@ -225,6 +231,17 @@ class KnowledgeReconciliation:
                 raise ValueError("A distinct, admitted replacement claim is required.")
             if replacement["lifecycle_status"] in {"retired", "superseded"}:
                 raise ValueError("Replacement claim must be active.")
+            replacement_observations = ledger.list_observations(source_url=replacement.get("source_url"))
+            if not replacement_observations or replacement_observations[-1].get("observation_id") != replacement.get("observation_id") or replacement_observations[-1].get("content_hash") != replacement.get("content_hash"):
+                raise ValueError("Replacement claim must have current source evidence.")
+            replacement_review = next(
+                (item for item in self.proposals.reviews.list_queue(status="accept_for_reference")
+                 if item.get("observation_id") == replacement.get("observation_id")
+                 and item.get("content_hash") == replacement.get("content_hash")),
+                None,
+            )
+            if replacement_review is None:
+                raise ValueError("Replacement claim must have a current accepted source review.")
             resulting_status = "superseded"
         data = self._load()
         event = self._append(data, {
