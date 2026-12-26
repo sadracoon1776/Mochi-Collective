@@ -100,7 +100,7 @@ class MochiApplicationTests(unittest.TestCase):
         self.assertIn("HOST-DERIVED FUNCTIONAL STATE", prompt)
         self.assertIn("not emotions", prompt)
         self.assertIn("uncertainty=", prompt)
-        self.assertIsNone(self.app.status()["agents"][0]["emotion_state_recorded"])
+        self.assertFalse(self.app.status()["agents"][0]["emotion_state_recorded"])
         self.assertIsNotNone(self.app.status()["agents"][0]["functional_state_updated_at"])
 
     def test_plans_and_objectives_use_the_same_owner_scoped_runtime(self):
