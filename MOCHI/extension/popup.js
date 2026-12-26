@@ -27,7 +27,11 @@ $("go").addEventListener("click", async () => {
     if (data.session_id) {
       await chrome.storage.local.set({ [SESSION_KEY]: data.session_id });
     }
-    $("out").textContent = data.text || "The local model returned an empty response.";
+    const answer = data.text || "The local model returned an empty response.";
+    $("out").textContent = answer;
+    lastExchange = "User: " + prompt + "\nMOCHI: " + answer;
+    $("remember").disabled = false;
+    $("remember").textContent = "Save last exchange to memory";
     $("prompt").value = "";
   } catch {
     $("out").textContent = "Couldn't reach MOCHI. Start MOCHI.bat and check that the local model is trained.";
