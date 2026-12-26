@@ -217,6 +217,40 @@ class MochiApplicationTests(unittest.TestCase):
         self.assertEqual(self.app.list_learning_proposals(), [])
         self.assertEqual(self.runtime.memory.recall_agent("mochi-test"), [])
 
+    def test_curated_knowledge_reconciliation_stays_out_of_memory(self):
+        observation = self.app.knowledge_ledger.ingest(
+            source_url="https://example.org/curated-reference",
+            content="Mochi keeps private continuity in a local encrypted store.",
+        )["observation"]
+        self.app.review_evidence(
+            observation["observation_id"], "accept_for_reference",
+            reason="Reviewed as reference only.",
+            operator_authorized=True,
+        )
+        proposal = self.app.create_learning_proposal(
+            observation["observation_id"],
+            "Mochi keeps private continuity in a local encrypted store.",
+            rationale="Candidate claim is supported by reviewed source.",
+            operator_authorized=True,
+        )
+        self.app.decide_learning_proposal(
+            proposal["proposal_id"], "approve_for_manual_use",
+            reason="Approved for manual admission.",
+            operator_authorized=True,
+        )
+        with self.assertRaises(PermissionError):
+            self.app.admit_learning_proposal(
+                proposal["proposal_id"], operator_authorized=False,
+            )
+        claim = self.app.admit_learning_proposal(
+            proposal["proposal_id"], operator_authorized=True,
+        )
+        self.assertEqual(claim["status"], "curated_unverified")
+        self.assertEqual(len(self.app.list_curated_knowledge()), 1)
+        report = self.app.reconcile_knowledge()
+        self.assertEqual(report["automatic_resolutions"], 0)
+        self.assertEqual(self.runtime.memory.recall_agent("mochi-test"), [])
+
     def test_chat_history_is_not_persisted_as_durable_memory(self):
         self.app.chat("mochi-test", "This should remain only in this session.")
         self.assertEqual(self.runtime.memory.recall_agent("mochi-test"), [])
